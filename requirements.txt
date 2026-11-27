@@ -1,0 +1,6 @@
+# Python 3.11 tested interface; install versions compatible with your cluster module.
+numpy>=1.26,<3
+pandas>=2.2,<3
+scipy>=1.12,<2
+statsmodels>=0.14,<1
+threadpoolctl>=3.2,<4
