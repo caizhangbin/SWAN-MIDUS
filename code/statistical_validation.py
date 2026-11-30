@@ -69,16 +69,16 @@ def load_qc(p):
         d[c]=d[c].astype(str).str.lower().isin(['true','1','yes'])
     return d
 
-def get_full_fdr(v7, p_to_lookup, chunk_size=180000):
+def get_full_fdr(discovery_dir, p_to_lookup, chunk_size=180000):
     """BH over *all* v7 between-person p-values; returns q for v9 subset.
 
     Only p-values are read. In-memory sorting of approximately 27.5m numbers
     requires ~500 MB+ RAM, appropriate for a Trillium batch node.
     """
-    paths=sorted((v7/'pairs').glob('*_between.csv.gz'))
-    if not paths:raise FileNotFoundError(f'No between pair files under {v7}/pairs')
+    paths=sorted((discovery_dir/'pairs').glob('*_between.csv.gz'))
+    if not paths:raise FileNotFoundError(f'No between pair files under {discovery_dir}/pairs')
     expected=None
-    summpath=v7/'screen_summary.json'
+    summpath=discovery_dir/'screen_summary.json'
     if summpath.is_file():
         ss=json.loads(summpath.read_text())
         expected=ss.get('analyzed') or ss.get('files_with_a_coverage_record')
@@ -116,7 +116,7 @@ def get_full_fdr(v7, p_to_lookup, chunk_size=180000):
                 'candidate_p_values_not_located_in_original_v7':int((~matched).sum()),'v7_files_scanned':len(paths),
                 'per_file_valid_p_counts':file_counts}
 
-def annotate_candidate(d,full_fdr, v7, chunksize):
+def annotate_candidate(d,full_fdr, discovery_dir, chunksize):
     d=d.copy()
     between=(d.analysis=='between_person').to_numpy()
     n=d.n_observations.to_numpy(float);r=d.r.to_numpy(float)
@@ -131,13 +131,13 @@ def annotate_candidate(d,full_fdr, v7, chunksize):
     d['v10_q_bh_among_v9_between_candidate_records']=bh(target)
     full_info={}
     if full_fdr:
-        q,full_info=get_full_fdr(v7,target,chunksize)
+        q,full_info=get_full_fdr(discovery_dir,target,chunksize)
         d['v10_q_bh_among_ALL_v7_between_tests']=q
     else:
         d['v10_q_bh_among_ALL_v7_between_tests']=np.nan
     # A Bonferroni bound can use the complete v7 denominator even when the
     # optional full-BH scan is not requested.
-    summary_path=v7/'screen_summary.json'
+    summary_path=discovery_dir/'screen_summary.json'
     total=None
     if summary_path.is_file():
         try:total=int(json.loads(summary_path.read_text())['total_between_pairs'])
@@ -149,9 +149,9 @@ def annotate_candidate(d,full_fdr, v7, chunksize):
     d['v10_independent_inference_eligible']=valid
     return d, full_info, total
 
-def attach_full_metadata_classes(d, v9_dir):
+def attach_full_metadata_classes(d, harmonization_dir):
     """Attach FULL inventory-derived class labels, never to restrict discovery."""
-    path=v9_dir/'harmonization_review_ALL_FEATURES.csv'
+    path=harmonization_dir/'harmonization_review_ALL_FEATURES.csv'
     if not path.is_file():
         d['v10_auto_class_a']='unknown_metadata_not_provided'
         d['v10_auto_class_b']='unknown_metadata_not_provided'
@@ -318,9 +318,9 @@ def review_related(related,outdir):
 def main():
     ap=argparse.ArgumentParser(description=__doc__,formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     ap.add_argument("--extra-reports", action="store_true", help="Write additional review tables.")
-    ap.add_argument('--v9',type=Path,default=Path('results/full_discovery_v9'))
-    ap.add_argument('--v7',type=Path,default=Path('results/full_discovery_v7_1'))
-    ap.add_argument('--out',type=Path,default=Path('results/full_discovery_v10'))
+    ap.add_argument('--harmonization-dir','--v9',dest='harmonization_dir',type=Path,default=Path('results/cross_cohort_harmonization'))
+    ap.add_argument('--discovery-dir','--v7',dest='discovery_dir',type=Path,default=Path('results/association_discovery'))
+    ap.add_argument('--out',type=Path,default=Path('results/statistical_validation'))
     ap.add_argument('--full-fdr',action='store_true',help='Compute BH over all v7 between-person tests (reads compressed pair files)')
     ap.add_argument('--min-n',type=int,default=80)
     ap.add_argument('--equivalence-margin',type=float,default=0.10,help='Exploratory TOST margin in correlation points, not clinically validated')
@@ -328,12 +328,12 @@ def main():
     args=ap.parse_args()
     if not (0<args.equivalence_margin<1):ap.error('equivalence margin must be between 0 and 1')
     args.out.mkdir(parents=True,exist_ok=True)
-    qfile=args.v9/'v9_all_candidate_pair_QC.csv.gz'
+    qfile=args.harmonization_dir/'v9_all_candidate_pair_QC.csv.gz'
     if not qfile.is_file():raise FileNotFoundError(f'Expected v9 file: {qfile}')
     print('[load] v9 full candidate catalog',flush=True)
     d=load_qc(qfile)
-    d=attach_full_metadata_classes(d,args.v9)
-    d,global_info,denom=annotate_candidate(d,args.full_fdr,args.v7,args.chunk)
+    d=attach_full_metadata_classes(d,args.harmonization_dir)
+    d,global_info,denom=annotate_candidate(d,args.full_fdr,args.discovery_dir,args.chunk)
     between=d.analysis.eq('between_person')
     d['v10_statistical_status'] = np.where(
         between, 'BETWEEN_PERSON',
@@ -358,18 +358,18 @@ def main():
     independent,summary=evaluate_independent(d,args.min_n,args.equivalence_margin)
     independent.to_csv(args.out/'v10_independent_original_vs_refresher_ALL.csv.gz',index=False,compression={'method':'gzip','compresslevel':1})
     print('[write] full related-measurement review',flush=True)
-    nrelated=review_related(args.v9/'v9_related_measurement_review_cross_cohort_candidates.csv.gz',args.out)
+    nrelated=review_related(args.harmonization_dir/'v9_related_measurement_review_cross_cohort_candidates.csv.gz',args.out)
     # Keep every potential SWAN/MIDUS match without treating differently
     # named questions as equivalent. Strict SWAN matches are in the main table.
     if args.extra_reports:
         swan_table=independent[independent.swan_matching_context_available].copy()
         swan_table.to_csv(args.out/'v10_swan_midus_strict_overlap_DESCRIPTIVE.csv',index=False)
-    if args.extra_reports and (args.v9/'cross_source_question_SUGGESTIONS.csv.gz').is_file():
-        sugg=pd.read_csv(args.v9/'cross_source_question_SUGGESTIONS.csv.gz')
+    if args.extra_reports and (args.harmonization_dir/'cross_source_question_SUGGESTIONS.csv.gz').is_file():
+        sugg=pd.read_csv(args.harmonization_dir/'cross_source_question_SUGGESTIONS.csv.gz')
         sugg['v10_status']='UNVERIFIED_LEXICAL_SUGGESTION_NOT_A_HARMONIZED_MEASURE'
         sugg.to_csv(args.out/'v10_swan_midus_mapping_suggestions_FOR_CODEBOOK_REVIEW.csv',index=False)
-    if args.extra_reports and (args.v7/'swan_longitudinal_summary.json').is_file():
-        long=json.loads((args.v7/'swan_longitudinal_summary.json').read_text())
+    if args.extra_reports and (args.discovery_dir/'swan_longitudinal_summary.json').is_file():
+        long=json.loads((args.discovery_dir/'swan_longitudinal_summary.json').read_text())
         savejson(args.out/'v10_swan_longitudinal_status_DESCRIPTIVE_ONLY.json',
             {'v7_longitudinal_summary':long,'inferential_status':'Participant-cluster uncertainty NOT inferable from aggregate r; original visits overlap; no p-values asserted.'})
     counts={

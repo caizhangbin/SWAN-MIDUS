@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Classify variables and audit the v7 pairwise correlations."""
+"""Classify variables and audit pairwise correlations."""
 from __future__ import annotations
 import argparse
 from collections import Counter, defaultdict
@@ -100,8 +100,8 @@ def classify(row):
     if old=='putative_symptom':return 'possible_symptom_review','legacy_keyword_classification_only'
     return 'other_measurement','not_directly_identified_as_symptom'
 
-def load_audits(v7):
-    paths=[v7/'full_variable_audit.csv',v7/'field_scoring_audit.csv',v7/'feature_eligibility_audit.csv',v7/'file_coverage.csv',v7/'screen_summary.json']
+def load_audits(discovery_dir):
+    paths=[discovery_dir/'full_variable_audit.csv',discovery_dir/'field_scoring_audit.csv',discovery_dir/'feature_eligibility_audit.csv',discovery_dir/'file_coverage.csv',discovery_dir/'screen_summary.json']
     missing=[str(p) for p in paths if not p.is_file()]
     if missing:raise FileNotFoundError('Missing v7 outputs: '+'; '.join(missing))
     inv=pd.read_csv(paths[0],dtype=str,keep_default_na=False,low_memory=False)
@@ -120,8 +120,8 @@ def load_audits(v7):
         raise ValueError('Expected successfully completed 34-file v7 run; screen_summary or coverage is incomplete')
     return inv,score,feat,cov,sm
 
-def metadata_table(v7, out, extra_reports=False):
-    inv,score,feat,cov,sm=load_audits(v7)
+def metadata_table(discovery_dir, out, extra_reports=False):
+    inv,score,feat,cov,sm=load_audits(discovery_dir)
     out.mkdir(parents=True,exist_ok=True)
     inv['v8_class'],inv['v8_evidence']=zip(*inv.to_dict('records') and [classify(r) for r in inv.to_dict('records')])
     inv['v8_approved']=inv.apply(verified,axis=1)
@@ -233,13 +233,13 @@ def pair_metadata(z, a):
              ['POSSIBLE_DUPLICATE_MEASUREMENT','SCORING_REVIEW_NEEDED','DIRECT_SYMPTOMS_METADATA_ONLY'],default='BROAD_UNVERIFIED_CANDIDATES')
     return z
 
-def file_paths(v7,cov):
+def file_paths(discovery_dir,cov):
     paths=[]
     for r in cov.to_dict('records'):
         if str(r.get('reason'))!='analyzed':continue
         rel=str(r.get('pair_file',''))
         if not rel:raise ValueError('Missing pair_file for analyzed dataset '+r['file'])
-        p=v7/rel
+        p=discovery_dir/rel
         if not p.exists():raise FileNotFoundError('Missing between-person pairs '+str(p))
         paths.append((p,r['file']))
         # Preserve within-person daily discovery too, and keep it distinct from
@@ -250,10 +250,10 @@ def file_paths(v7,cov):
             paths.append((wp,r['file']))
     return paths
 
-def pair_filter(v7,out,chunk, resume=False):
+def pair_filter(discovery_dir,out,chunk, resume=False):
     qc=load_meta(out)
-    cov=pd.read_csv(v7/'file_coverage.csv',dtype=str,keep_default_na=False)
-    paths=file_paths(v7,cov)
+    cov=pd.read_csv(discovery_dir/'file_coverage.csv',dtype=str,keep_default_na=False)
+    paths=file_paths(discovery_dir,cov)
     resultdir=out/'candidate_pairs';resultdir.mkdir(exist_ok=True,parents=True)
     feature_index={f:g.set_index('feature',drop=False) for f,g in qc.groupby('file',sort=False)}
     log=[]
@@ -307,11 +307,11 @@ def cohort_name(z):
 def encode_pair(a,b):
     return np.where(a<b,a+'||'+b,b+'||'+a)
 
-def to_db(v7,out,chunk):
+def to_db(discovery_dir,out,chunk):
     paths=sorted((out/'candidate_pairs').glob('*.csv.gz'))
     if not paths:raise FileNotFoundError('Run --stage filter first; no candidate pair files')
-    cov=pd.read_csv(v7/'file_coverage.csv',dtype=str,keep_default_na=False)
-    expected=len(file_paths(v7,cov))
+    cov=pd.read_csv(discovery_dir/'file_coverage.csv',dtype=str,keep_default_na=False)
+    expected=len(file_paths(discovery_dir,cov))
     if len(paths)!=expected:raise RuntimeError(f'Incomplete filtered coverage: {len(paths)}/{expected} pair files')
     db=out/'v8_replication_work.sqlite';db.unlink(missing_ok=True)
     con=sqlite3.connect(db)
@@ -432,8 +432,8 @@ def loose_harmonization(con,out):
         if first:pd.DataFrame(columns=cols).to_csv(h,index=False)
     return nout
 
-def replicate(v7,out,chunk,keep_db):
-    con,db,c=to_db(v7,out,chunk)
+def replicate(discovery_dir,out,chunk,keep_db):
+    con,db,c=to_db(discovery_dir,out,chunk)
     try:
         strict=strict_replicate(con,out)
         loose=loose_harmonization(con,out)
@@ -448,21 +448,21 @@ def replicate(v7,out,chunk,keep_db):
         if not keep_db:db.unlink(missing_ok=True)
 
 def cli():
-    p=argparse.ArgumentParser(description='v8 full-inventory symptom evidence postprocessing: does not truncate to top-k or read respondent rows.')
+    p=argparse.ArgumentParser(description='Measurement quality control and candidate pair filtering: does not truncate to top-k or read respondent rows.')
     p.add_argument("--extra-reports", action="store_true", help="Write additional review tables.")
-    p.add_argument('--v7',type=Path,default=Path('results/full_discovery_v7_1'))
-    p.add_argument('--out',type=Path,default=Path('results/full_discovery_v8'))
+    p.add_argument('--discovery-dir','--v7',dest='discovery_dir',type=Path,default=Path('results/association_discovery'))
+    p.add_argument('--out',type=Path,default=Path('results/measurement_quality_control'))
     p.add_argument('--stage',choices=['audit','filter','replicate','all'],default='all')
     p.add_argument('--chunk',type=int,default=50_000)
     p.add_argument('--resume',action='store_true',help='Resume filtering completed files when input sizes and modification timestamps match.')
     p.add_argument('--keep-db',action='store_true')
     args=p.parse_args()
     if args.chunk<100: p.error('chunk must be >=100')
-    if not args.v7.is_dir():p.error('v7 folder not found: '+str(args.v7))
+    if not args.discovery_dir.is_dir():p.error('v7 folder not found: '+str(args.discovery_dir))
     args.out.mkdir(parents=True,exist_ok=True)
-    if args.stage in ('audit','all'):metadata_table(args.v7, args.out, args.extra_reports)
-    if args.stage in ('filter','all'):pair_filter(args.v7,args.out,args.chunk,resume=args.resume)
+    if args.stage in ('audit','all'):metadata_table(args.discovery_dir, args.out, args.extra_reports)
+    if args.stage in ('filter','all'):pair_filter(args.discovery_dir,args.out,args.chunk,resume=args.resume)
     if args.stage == 'replicate' or (args.stage == 'all' and args.extra_reports):
-        replicate(args.v7,args.out,args.chunk,args.keep_db)
+        replicate(args.discovery_dir,args.out,args.chunk,args.keep_db)
 
 if __name__=='__main__':cli()

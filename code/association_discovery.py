@@ -724,7 +724,7 @@ def cli():
     p.add_argument('--root',type=Path,default=Path('data'))
     p.add_argument('--inventory',type=Path,default=Path('results/cross_dataset_inventory/all_variables.csv'))
     p.add_argument('--triage',type=Path,default=Path('results/symptom_discovery_v5/all_candidate_triage.csv'))
-    p.add_argument('--out',type=Path,default=Path('results/full_discovery_v7'))
+    p.add_argument('--out',type=Path,default=Path('results/association_discovery'))
     p.add_argument('--scope',choices=['all-measurable','symptom'],default='all-measurable',help='Default is all nonadministrative numeric fields, no symptom shortlist.')
     p.add_argument('--min-n',type=int,default=80)
     p.add_argument('--block',type=int,default=80)

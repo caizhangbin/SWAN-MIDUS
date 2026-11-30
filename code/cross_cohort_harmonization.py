@@ -71,12 +71,12 @@ def read_csv(path):return pd.read_csv(path,dtype=str,keep_default_na=False,low_m
 
 def require_inputs(args,stage):
     if stage=='prepare':
-        for p in [args.v8/'full_variable_review_v8.csv',args.v8/'feature_review_v8.csv']:
+        for p in [args.qc_dir/'full_variable_review_v8.csv',args.qc_dir/'feature_review_v8.csv']:
             if not p.exists():raise FileNotFoundError(p)
     if stage=='harmonize':
-        for p in [args.v8/'feature_review_v8.csv',args.v8/'v8_filter_summary.json']:
+        for p in [args.qc_dir/'feature_review_v8.csv',args.qc_dir/'v8_filter_summary.json']:
             if not p.exists():raise FileNotFoundError(p)
-        if not list((args.v8/'candidate_pairs').glob('*.csv.gz')):
+        if not list((args.qc_dir/'candidate_pairs').glob('*.csv.gz')):
             raise FileNotFoundError('v8/candidate_pairs/*.csv.gz missing: transfer directory or run v8 filter')
 
 
@@ -98,8 +98,8 @@ def level_family(kind):
 
 def prepare(args):
     require_inputs(args,'prepare');args.out.mkdir(parents=True,exist_ok=True)
-    a=read_csv(args.v8/'full_variable_review_v8.csv')
-    f=read_csv(args.v8/'feature_review_v8.csv')
+    a=read_csv(args.qc_dir/'full_variable_review_v8.csv')
+    f=read_csv(args.qc_dir/'feature_review_v8.csv')
     assert_cols(a,['file','variable','source','study_id','variable_label','value_labels_json','v8_class'],'v8 variable review')
     assert_cols(f,['file','feature','variable','source','study_id','v8_class','v8_loose_concept','v8_measure_kind','v8_recall'],'v8 feature review')
     if a.duplicated(['file','variable']).any():raise ValueError('Ambiguous variable keys in v8 audit')
@@ -187,7 +187,7 @@ def read_harmonization(args):
          'codebook_reference']
     assert_cols(h,req,'harmonization review')
     if h.duplicated(['file','feature']).any():raise ValueError('Duplicate file/feature review rows')
-    f=read_csv(args.v8/'feature_review_v8.csv')
+    f=read_csv(args.qc_dir/'feature_review_v8.csv')
     if f.duplicated(['file','feature']).any():raise ValueError('v8 feature collisions unresolved')
     hm=h.set_index(['file','feature'],drop=False)
     out={};approved=0
@@ -306,8 +306,8 @@ def compare_db(con,args,strict):
 def harmonize(args):
     require_inputs(args,'harmonize');args.out.mkdir(exist_ok=True,parents=True)
     m,approved=read_harmonization(args)
-    paths=sorted((args.v8/'candidate_pairs').glob('*.csv.gz'))
-    coverage=read_csv(args.v8/'v8_per_file_pair_coverage.csv')
+    paths=sorted((args.qc_dir/'candidate_pairs').glob('*.csv.gz'))
+    coverage=read_csv(args.qc_dir/'v8_per_file_pair_coverage.csv')
     if len(paths)!=len(coverage):raise ValueError(f'Candidate pair coverage incomplete: {len(paths)} files, coverage {len(coverage)}')
     expected=set(coverage.pair_file.map(lambda z:Path(z).name))
     if expected!={x.name for x in paths}:raise ValueError('Candidate pair names disagree with v8 coverage audit')
@@ -421,9 +421,9 @@ def validated_corrections(args):
     return result
 
 
-def import_v7(script):
+def load_discovery_engine(script):
     if not script.exists():raise FileNotFoundError('v7.2 code required for exact scoring: '+str(script))
-    spec=importlib.util.spec_from_file_location('v7_scoring_engine',script)
+    spec=importlib.util.spec_from_file_location('association_discovery_engine',script)
     module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
     return module
 
@@ -435,7 +435,7 @@ def rescore(args):
     approved=validated_corrections(args)
     collision_files=set()
     if args.fix_collisions:
-        collision_manifest=args.v8/'feature_name_collisions_REQUIRE_RESCREEN.csv'
+        collision_manifest=args.qc_dir/'feature_name_collisions_REQUIRE_RESCREEN.csv'
         if not collision_manifest.exists():raise FileNotFoundError(collision_manifest)
         coltab=read_csv(collision_manifest)
         if 'file' not in coltab:raise ValueError('Collision manifest missing file')
@@ -444,25 +444,25 @@ def rescore(args):
         print('[rescore] No codebook-approved scoring changes. Original coefficients left unchanged.',flush=True)
         write_json(args.out/'v9_rescoring_status.json',{'approved_corrections':0,'status':'NO_CORRECTIONS_APPLIED'})
         return
-    import_v=import_v7(args.v7_script)
+    discovery_engine=load_discovery_engine(args.discovery_script)
     # Fix v7's sign-stripping slug not just in pair metadata but also in the
     # SWAN longitudinal reconstruction, which calls the same slug function.
-    original_slug=import_v.slug
+    original_slug=discovery_engine.slug
     def signed_slug(value):
         text=str(value).strip()
         if re.fullmatch(r'-\d+(?:\.\d+)?',text):
             return 'negative_'+original_slug(text[1:])
         return original_slug(text)
-    import_v.slug=signed_slug
-    if not (args.v7/'file_coverage.csv').exists():raise FileNotFoundError('Missing v7 file_coverage.csv')
+    discovery_engine.slug=signed_slug
+    if not (args.discovery_dir/'file_coverage.csv').exists():raise FileNotFoundError('Missing v7 file_coverage.csv')
     out=args.out/'corrected_v7'
     if out.exists():raise FileExistsError(f'{out} exists: remove only after verifying or use a new --out; original v7 remains untouched')
     build=args.out/'corrected_v7.building'
     if build.exists():raise FileExistsError(f'Interrupted previous build at {build}; inspect it before retrying')
-    tab=read_csv(args.v7/'full_variable_audit.csv')
-    score=read_csv(args.v7/'field_scoring_audit.csv')
-    feat=read_csv(args.v7/'feature_eligibility_audit.csv')
-    cov=read_csv(args.v7/'file_coverage.csv')
+    tab=read_csv(args.discovery_dir/'full_variable_audit.csv')
+    score=read_csv(args.discovery_dir/'field_scoring_audit.csv')
+    feat=read_csv(args.discovery_dir/'feature_eligibility_audit.csv')
+    cov=read_csv(args.discovery_dir/'file_coverage.csv')
     assert_cols(tab,['file','variable','analysis_role','source','study_id'],'v7 audit')
     if tab.duplicated(['file','variable']).any():raise ValueError('Ambiguous original metadata')
     changed=defaultdict(list)
@@ -491,13 +491,13 @@ def rescore(args):
     changed_pair_names=set()
     for r in cov.to_dict('records'):
         if r.get('reason')!='analyzed':continue
-        p=r['pair_file'];orig=args.v7/p
+        p=r['pair_file'];orig=args.discovery_dir/p
         if not orig.exists():raise FileNotFoundError(orig)
         if r['file'] in changed:changed_pair_names.add(Path(p).name)
         else:(build/p).symlink_to(orig.resolve())
         if is_true(r.get('repeated_records')):
             p2=Path(str(p).replace('_between.csv.gz','_within_daily.csv.gz'))
-            orig2=args.v7/p2
+            orig2=args.discovery_dir/p2
             if not orig2.exists():raise FileNotFoundError(orig2)
             if r['file'] in changed:changed_pair_names.add(p2.name)
             else:(build/p2).symlink_to(orig2.resolve())
@@ -512,14 +512,14 @@ def rescore(args):
         rel=row['file']
         if rel not in changed:continue
         g=tab.loc[tab.file==rel].copy()
-        identifier=next((x for x in import_v.IDS.get(row['source'],()) if x in set(g.variable)),None)
+        identifier=next((x for x in discovery_engine.IDS.get(row['source'],()) if x in set(g.variable)),None)
         if not identifier:raise ValueError(f'No participant ID for {rel}')
         selected=g.loc[~g.analysis_role.isin(['administrative','excluded'])]
         raw=pd.read_stata(args.data/rel,columns=sorted(set(selected.variable)|{identifier}),
                           convert_categoricals=False,convert_missing=False)
-        ids=import_v.normalize_ids(raw[identifier]);keep=ids.notna()
+        ids=discovery_engine.normalize_ids(raw[identifier]);keep=ids.notna()
         raw=raw.loc[keep].reset_index(drop=True);ids=ids.loc[keep].reset_index(drop=True)
-        X,meta,audit=import_v.score_file(raw,selected,settings)
+        X,meta,audit=discovery_engine.score_file(raw,selected,settings)
         # V7.2 applies manual reversal only to ordinal scores. Reject any
         # reversal it would ignore, rather than claiming a correction happened.
         for rr in changed[rel]:
@@ -535,7 +535,7 @@ def rescore(args):
         for mm in meta:
             if mm['feature'] in duplicated:
                 lev=float(mm['level'])
-                tag=('negative_' if lev<0 else 'positive_') + import_v.slug(str(abs(lev)))
+                tag=('negative_' if lev<0 else 'positive_') + discovery_engine.slug(str(abs(lev)))
                 mm['feature']=mm['variable']+'__cat_'+tag
                 mm['match']=mm['match'].rsplit('::level_',1)[0]+'::level_'+tag
         if len({z['feature'] for z in meta})!=len(meta):
@@ -547,8 +547,8 @@ def rescore(args):
             if freq[m['match']]>1:m['match']=''
             new_feat.append({**m,'file':rel,'source':row['source'],'study_id':row['study_id']})
         repeated=bool(ids.duplicated().any())
-        inst=import_v.instrument_of(row['study_id'],repeated)
-        cohort=import_v.cohort_of(row['source'],row['study_id'],inst)
+        inst=discovery_engine.instrument_of(row['study_id'],repeated)
+        cohort=discovery_engine.cohort_of(row['source'],row['study_id'],inst)
         context=dict(source=row['source'],study_id=row['study_id'],file=rel,
                      instrument=inst,cohort_group=cohort,analysis='between_person')
         if repeated:
@@ -556,8 +556,8 @@ def rescore(args):
             Xm=df.groupby('_id',sort=False).mean(numeric_only=True).to_numpy(dtype=float)
         else:Xm=X
         dest=build/row['pair_file'];dest.parent.mkdir(parents=True,exist_ok=True)
-        writer=import_v.StreamedPairWriter(dest)
-        nbetween=import_v.calculate_all_pairs(Xm,meta,context,writer,settings,within=False)
+        writer=discovery_engine.StreamedPairWriter(dest)
+        nbetween=discovery_engine.calculate_all_pairs(Xm,meta,context,writer,settings,within=False)
         writer.finish();nwithin=0
         if repeated:
             df=pd.DataFrame(X,columns=range(len(meta)));df['_id']=ids.to_numpy()
@@ -566,8 +566,8 @@ def rescore(args):
             centered=df.drop(columns=['_id']).sub(means).to_numpy(dtype=float,copy=True)
             centered[(count<2).to_numpy(),:]=np.nan
             p2=Path(str(row['pair_file']).replace('_between.csv.gz','_within_daily.csv.gz'))
-            writer2=import_v.StreamedPairWriter(build/p2)
-            nwithin=import_v.calculate_all_pairs(centered,meta,context|{'analysis':'within_person_centered_descriptive'},writer2,settings,within=True)
+            writer2=discovery_engine.StreamedPairWriter(build/p2)
+            nwithin=discovery_engine.calculate_all_pairs(centered,meta,context|{'analysis':'within_person_centered_descriptive'},writer2,settings,within=True)
             writer2.finish()
         row['n_pairs_between']=int(nbetween);row['n_pairs_within']=int(nwithin)
         row['n_derived_features']=int(len(meta));row['n_fields_selected']=int(len(selected))
@@ -583,7 +583,7 @@ def rescore(args):
     pd.DataFrame(new_score).to_csv(build/'field_scoring_audit.csv',index=False)
     pd.DataFrame(new_feat).to_csv(build/'feature_eligibility_audit.csv',index=False)
     pd.DataFrame(cov_records).to_csv(build/'file_coverage.csv',index=False)
-    if (args.v7/'prepare_summary.json').exists():shutil.copy2(args.v7/'prepare_summary.json',build/'prepare_summary.json')
+    if (args.discovery_dir/'prepare_summary.json').exists():shutil.copy2(args.discovery_dir/'prepare_summary.json',build/'prepare_summary.json')
     pd.DataFrame(columns=['file','error','traceback']).to_csv(build/'screen_errors.csv',index=False)
     summ={'files_in_inventory':len(cov_records),'analyzed':sum(r['reason']=='analyzed' for r in cov_records),
           'total_between_pairs':sum(int(float(r['n_pairs_between'])) for r in cov_records if r['reason']=='analyzed'),
@@ -595,25 +595,25 @@ def rescore(args):
                          'Diary within-person correlations descriptive and retain no iid p-values.']}
     write_json(build/'screen_summary.json',summ)
     # Original SWAN longitudinal data are unaffected if no SWAN file is corrected.
-    original_swan=args.v7/'pairs/SWAN_all_consecutive_visit_changes.csv.gz'
+    original_swan=args.discovery_dir/'pairs/SWAN_all_consecutive_visit_changes.csv.gz'
     if any(cov.loc[cov.file==rel,'source'].iat[0]=='SWAN' for rel in changed):
         # Run whole SWAN longitudinal calculation on corrected metadata; it reads
         # the original source rows and updates derived scores, never touches v7.
         swargs=SimpleNamespace(root=args.data,out=build,inventory=args.inventory,
              triage=args.triage,scope='all-measurable',min_n=args.min_n,block=args.block,threads=args.threads,
              max_categories=args.max_categories,min_prevalence=args.min_prevalence,min_wave_stems=args.min_wave_stems)
-        import_v.swan_longitudinal(swargs)
+        discovery_engine.swan_longitudinal(swargs)
     elif original_swan.exists():
         (build/'pairs'/original_swan.name).symlink_to(original_swan.resolve())
         for fname in ('swan_longitudinal_summary.json','swan_longitudinal_review.csv'):
-            orig=args.v7/fname
+            orig=args.discovery_dir/fname
             if orig.exists():(build/fname).symlink_to(orig.resolve())
     write_json(build/'v9_correction_provenance.json',{'n_corrected_files':len(changed),'n_approved_variables':len(approved),'n_collision_files':len(collision_files),
-         'corrected_files':summaries,'engine':str(args.v7_script),'negative_category_feature_name_fix':True,
+         'corrected_files':summaries,'engine':str(args.discovery_script),'negative_category_feature_name_fix':True,
          'warning':'Original v7 and v8 outputs unchanged; rerun v8 audit+filter+replicate against this corrected overlay. Matching only aligns candidate concepts, scale families and recall windows, not questionnaire equivalence.'})
     build.rename(out)
     write_json(args.out/'v9_rescoring_status.json',{'status':'COMPLETE','n_corrected_files':len(changed),
-        'n_corrected_variables':len(approved),'collision_files_recomputed':len(collision_files),'corrected_v7_overlay':str(out),'next_action':'rerun v8 --stage all --v7 corrected_v7 using a new v8 output directory'})
+        'n_corrected_variables':len(approved),'collision_files_recomputed':len(collision_files),'corrected_v7_overlay':str(out),'next_action':'rerun measurement_quality_control.py --stage all --discovery-dir corrected_v7 using a new QC output directory'})
     print('[rescore] Corrected overlay created:',out,flush=True)
 
 
@@ -621,13 +621,13 @@ def cli():
     p=argparse.ArgumentParser(description=__doc__,formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     p.add_argument("--extra-reports", action="store_true", help="Write additional review tables.")
     p.add_argument('--stage',choices=['prepare','harmonize','rescore','all'],default='all')
-    p.add_argument('--v7',type=Path,default=Path('results/full_discovery_v7_1'))
-    p.add_argument('--v8',type=Path,default=Path('results/full_discovery_v8'))
+    p.add_argument('--discovery-dir','--v7',dest='discovery_dir',type=Path,default=Path('results/association_discovery'))
+    p.add_argument('--qc-dir','--v8',dest='qc_dir',type=Path,default=Path('results/measurement_quality_control'))
     p.add_argument('--data',type=Path,default=Path('data'))
-    p.add_argument('--out',type=Path,default=Path('results/full_discovery_v9'))
+    p.add_argument('--out',type=Path,default=Path('results/cross_cohort_harmonization'))
     p.add_argument('--harmonization-review',type=Path,default=None)
     p.add_argument('--scoring-review',type=Path,default=None)
-    p.add_argument('--v7-script',type=Path,default=Path('code/swan_midus_full_discovery_v7_2.py'))
+    p.add_argument('--discovery-script','--v7-script',dest='discovery_script',type=Path,default=Path(__file__).resolve().with_name('association_discovery.py'))
     p.add_argument('--inventory',type=Path,default=Path('results/cross_dataset_inventory/all_variables.csv'))
     p.add_argument('--triage',type=Path,default=Path('results/symptom_discovery_v5/all_candidate_triage.csv'))
     p.add_argument('--chunk',type=int,default=50000)
