@@ -8,9 +8,9 @@ STAGES = {
     'inventory': ('cross_dataset_inventory/inventory_summary.json',),
     'discovery': ('association_discovery/prepare_summary.json', 'association_discovery/screen_summary.json'),
     'longitudinal': ('association_discovery/swan_longitudinal_summary.json',),
-    'qc': ('measurement_quality_control/v8_audit_summary.json', 'measurement_quality_control/v8_filter_summary.json'),
-    'harmonization': ('cross_cohort_harmonization/v9_prepare_summary.json', 'cross_cohort_harmonization/v9_harmonization_summary.json'),
-    'validation': ('statistical_validation/v10_statistical_validation_summary.json',),
+    'qc': ('measurement_quality_control/qc_audit_summary.json', 'measurement_quality_control/qc_filter_summary.json'),
+    'harmonization': ('cross_cohort_harmonization/harmonization_prepare_summary.json', 'cross_cohort_harmonization/harmonization_summary.json'),
+    'validation': ('statistical_validation/statistical_validation_summary.json',),
     'random_forest': ('random_forest/rf_summary.json',),
     'elastic_net': ('elastic_net/en_summary.json',),
 }
@@ -41,8 +41,8 @@ def main():
             if errors:
                 print(f'  Input or processing errors: {errors}')
                 failed = True
-            scan = payload.get('full_v7_fdr_scan') or {}
-            unmatched = scan.get('candidate_p_values_not_located_in_original_v7', 0)
+            scan = payload.get('full_discovery_fdr_scan') or {}
+            unmatched = scan.get('candidate_p_values_not_located_in_original_discovery', 0)
             if unmatched:
                 print(f'  Unmatched FDR p-values: {unmatched}')
     raise SystemExit(int(failed))

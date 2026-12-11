@@ -21,7 +21,6 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 
-VERSION = '9.0.0'
 TRUE={'1','true','yes','y','approved'}
 CANDIDATE_CLASSES={'direct_symptom_candidate','possible_symptom_review','conditional_symptom_candidate'}
 IGNORE_WORDS=set('a an and are as at be been by did do does during ever experienced feeling felt for from had has have how i in is it its last many much of on or over past question q reported reports symptom symptoms than that the these they this to was were what when whether which who with within you your frequency freq rate rated rating number times time days day weeks week month months often ever'.split())
@@ -71,13 +70,13 @@ def read_csv(path):return pd.read_csv(path,dtype=str,keep_default_na=False,low_m
 
 def require_inputs(args,stage):
     if stage=='prepare':
-        for p in [args.qc_dir/'full_variable_review_v8.csv',args.qc_dir/'feature_review_v8.csv']:
+        for p in [args.qc_dir/'full_variable_review.csv',args.qc_dir/'feature_review.csv']:
             if not p.exists():raise FileNotFoundError(p)
     if stage=='harmonize':
-        for p in [args.qc_dir/'feature_review_v8.csv',args.qc_dir/'v8_filter_summary.json']:
+        for p in [args.qc_dir/'feature_review.csv',args.qc_dir/'qc_filter_summary.json']:
             if not p.exists():raise FileNotFoundError(p)
         if not list((args.qc_dir/'candidate_pairs').glob('*.csv.gz')):
-            raise FileNotFoundError('v8/candidate_pairs/*.csv.gz missing: transfer directory or run v8 filter')
+            raise FileNotFoundError('qc/candidate_pairs/*.csv.gz missing: transfer directory or run qc filter')
 
 
 def default_cohort(source,study):
@@ -98,16 +97,16 @@ def level_family(kind):
 
 def prepare(args):
     require_inputs(args,'prepare');args.out.mkdir(parents=True,exist_ok=True)
-    a=read_csv(args.qc_dir/'full_variable_review_v8.csv')
-    f=read_csv(args.qc_dir/'feature_review_v8.csv')
-    assert_cols(a,['file','variable','source','study_id','variable_label','value_labels_json','v8_class'],'v8 variable review')
-    assert_cols(f,['file','feature','variable','source','study_id','v8_class','v8_loose_concept','v8_measure_kind','v8_recall'],'v8 feature review')
-    if a.duplicated(['file','variable']).any():raise ValueError('Ambiguous variable keys in v8 audit')
+    a=read_csv(args.qc_dir/'full_variable_review.csv')
+    f=read_csv(args.qc_dir/'feature_review.csv')
+    assert_cols(a,['file','variable','source','study_id','variable_label','value_labels_json','qc_class'],'qc variable review')
+    assert_cols(f,['file','feature','variable','source','study_id','qc_class','qc_loose_concept','qc_measure_kind','qc_recall'],'qc feature review')
+    if a.duplicated(['file','variable']).any():raise ValueError('Ambiguous variable keys in qc audit')
     if f.duplicated(['file','feature']).any():raise ValueError('Ambiguous derived feature keys: fix collisions before harmonization')
     # Every variable, not just the flagged 3,245 rows; no hidden shortlist.
-    cols=['file','variable','source','study_id','variable_label','value_labels_json','v8_class',
-          'code_basis','scoring_sentinel_warning','scoring_code_review','v7_eligibility',
-          'v7_direction','review_action']
+    cols=['file','variable','source','study_id','variable_label','value_labels_json','qc_class',
+          'code_basis','scoring_sentinel_warning','scoring_code_review','discovery_eligibility',
+          'discovery_direction','review_action']
     for c in cols:
         if c not in a:a[c]=''
     review=a[cols].copy()
@@ -126,10 +125,10 @@ def prepare(args):
     if args.extra_reports:
         priority.to_csv(args.out/'scoring_PRIORITY_FOR_REVIEW.csv',index=False)
     # Preserve any user edits; never clobber a reviewed CSV.
-    h=f[['file','feature','variable','source','study_id','v8_class','label','v8_loose_concept',
-         'v8_measure_kind','v8_recall','v8_strict_item_key','v8_pair_scoring_flag',
-         'v8_response_signature','v8_feature_collision']].copy()
-    h['automatic_concept']=h.v8_loose_concept.map(canonical)
+    h=f[['file','feature','variable','source','study_id','qc_class','label','qc_loose_concept',
+         'qc_measure_kind','qc_recall','qc_strict_item_key','qc_pair_scoring_flag',
+         'qc_response_signature','qc_feature_collision']].copy()
+    h['automatic_concept']=h.qc_loose_concept.map(canonical)
     h['mapping_approved']=''
     h['verified_concept']=''
     h['verified_measure_family']=''
@@ -143,16 +142,16 @@ def prepare(args):
     # Make a scalable, provisional cross-source candidate-link report, based on
     # all symptom-candidate concept labels.
     suggest_cross_source(f,args.out/'cross_source_question_SUGGESTIONS.csv.gz',args.suggestion_min_similarity)
-    summ={'version':VERSION,'inventory_rows_reviewable':len(a),'screened_features_reviewable':len(f),
-          'automatic_class_counts':a.v8_class.value_counts().to_dict(),
+    summ={'inventory_rows_reviewable':len(a),'screened_features_reviewable':len(f),
+          'automatic_class_counts':a.qc_class.value_counts().to_dict(),
           'reviewed_overrides_applied':0}
-    write_json(args.out/'v9_prepare_summary.json',summ)
+    write_json(args.out/'harmonization_prepare_summary.json',summ)
     print('[prepare]',json.dumps(summ,indent=2),flush=True)
 
 
 def suggest_cross_source(features,path,threshold):
-    q=features.loc[features.v8_class.isin(CANDIDATE_CLASSES),['source','v8_loose_concept','v8_measure_kind','v8_recall']].copy()
-    q['concept']=q.v8_loose_concept.map(canonical)
+    q=features.loc[features.qc_class.isin(CANDIDATE_CLASSES),['source','qc_loose_concept','qc_measure_kind','qc_recall']].copy()
+    q['concept']=q.qc_loose_concept.map(canonical)
     q=q[q.concept.ne('')]
     a=sorted(set(q.loc[q.source=='SWAN','concept']))
     b=sorted(set(q.loc[q.source=='MIDUS','concept']))
@@ -181,13 +180,13 @@ def read_harmonization(args):
     template=args.harmonization_review or args.out/'harmonization_review_ALL_FEATURES.csv'
     if not template.exists():raise FileNotFoundError('Run --stage prepare first, then use review file: '+str(template))
     h=read_csv(template)
-    req=['file','feature','v8_class','automatic_concept','mapping_approved','verified_concept',
+    req=['file','feature','qc_class','automatic_concept','mapping_approved','verified_concept',
          'question_verified','codes_verified','direction_verified','eligibility_verified',
          'codebook_reference']
     assert_cols(h,req,'harmonization review')
     if h.duplicated(['file','feature']).any():raise ValueError('Duplicate file/feature review rows')
-    f=read_csv(args.qc_dir/'feature_review_v8.csv')
-    if f.duplicated(['file','feature']).any():raise ValueError('v8 feature collisions unresolved')
+    f=read_csv(args.qc_dir/'feature_review.csv')
+    if f.duplicated(['file','feature']).any():raise ValueError('qc feature collisions unresolved')
     hm=h.set_index(['file','feature'],drop=False)
     out={};approved=0
     for r in f.to_dict('records'):
@@ -206,14 +205,14 @@ def read_harmonization(args):
         concept=canonical(label)
         family=m.get('verified_measure_family','').strip() if verify else ''
         recall=m.get('verified_recall_window','').strip() if verify else ''
-        family=norm(family).replace(' ','_') if family else level_family(r.get('v8_measure_kind',''))
-        recall=norm(recall).replace(' ','_') if recall else r.get('v8_recall','unspecified')
-        class_name=r.get('v8_class','')
+        family=norm(family).replace(' ','_') if family else level_family(r.get('qc_measure_kind',''))
+        recall=norm(recall).replace(' ','_') if recall else r.get('qc_recall','unspecified')
+        class_name=r.get('qc_class','')
         out[k]={'concept':concept,'family':family,'recall':recall,
                 'candidate':class_name in CANDIDATE_CLASSES,
-                'approved':verify,'warning':is_true(r.get('v8_pair_scoring_flag')) or is_true(r.get('v8_feature_collision')),
-                'question':r.get('label',''), 'v8_class':class_name,
-                'strict_key':r.get('v8_strict_item_key',''),
+                'approved':verify,'warning':is_true(r.get('qc_pair_scoring_flag')) or is_true(r.get('qc_feature_collision')),
+                'question':r.get('label',''), 'qc_class':class_name,
+                'strict_key':r.get('qc_strict_item_key',''),
                 'source':r.get('source',''),'study_id':r.get('study_id','')}
     return out,approved
 
@@ -270,7 +269,7 @@ def store_result(writer,group,kind):
 
 def compare_db(con,args,strict):
     label='scale_recall_aligned' if strict else 'related_measurement_review'
-    outpath=args.out/(f'v9_{label}_cross_cohort_candidates.csv.gz')
+    outpath=args.out/(f'harmonization_{label}_cross_cohort_candidates.csv.gz')
     # Strict key keeps response family and recall for BOTH symptoms. Related key
     # includes all distinct measurements but explicitly reports incompatibility.
     field='strict_id' if strict else 'related_id'
@@ -306,20 +305,20 @@ def harmonize(args):
     require_inputs(args,'harmonize');args.out.mkdir(exist_ok=True,parents=True)
     m,approved=read_harmonization(args)
     paths=sorted((args.qc_dir/'candidate_pairs').glob('*.csv.gz'))
-    coverage=read_csv(args.qc_dir/'v8_per_file_pair_coverage.csv')
+    coverage=read_csv(args.qc_dir/'qc_per_file_pair_coverage.csv')
     if len(paths)!=len(coverage):raise ValueError(f'Candidate pair coverage incomplete: {len(paths)} files, coverage {len(coverage)}')
     expected=set(coverage.pair_file.map(lambda z:Path(z).name))
-    if expected!={x.name for x in paths}:raise ValueError('Candidate pair names disagree with v8 coverage audit')
-    db=args.out/'v9_work.sqlite';db.unlink(missing_ok=True)
+    if expected!={x.name for x in paths}:raise ValueError('Candidate pair names disagree with qc coverage audit')
+    db=args.out/'harmonization_work.sqlite';db.unlink(missing_ok=True)
     con=sqlite3.connect(db)
     con.execute('PRAGMA journal_mode=OFF');con.execute('PRAGMA synchronous=OFF');con.execute('PRAGMA temp_store=FILE')
     con.execute('''CREATE TABLE contexts(strict_id TEXT,related_id TEXT,concept_pair TEXT,label_a TEXT,label_b TEXT,
         instrument TEXT,analysis TEXT,cohort TEXT,file TEXT,r REAL,n INTEGER,q REAL,warning INTEGER,verified INTEGER,scale_pair TEXT,recall_pair TEXT)''')
-    outpairs=args.out/'v9_all_candidate_pair_QC.csv.gz'
-    qc_cols=['file','source','study_id','cohort_group','instrument','analysis','variable_a','variable_b','feature_a','feature_b','v9_concept_a','v9_concept_b',
-             'v9_measure_family_a','v9_measure_family_b','v9_recall_a','v9_recall_b','r','n_observations','p_value',
-             'q_fdr_within_file','v9_scoring_or_collision_warning','v9_both_mapping_approved','v9_potential_same_concept',
-             'v9_stage','v9_harmonization_status']
+    outpairs=args.out/'harmonization_all_candidate_pair_QC.csv.gz'
+    qc_cols=['file','source','study_id','cohort_group','instrument','analysis','variable_a','variable_b','feature_a','feature_b','harmonization_concept_a','harmonization_concept_b',
+             'harmonization_measure_family_a','harmonization_measure_family_b','harmonization_recall_a','harmonization_recall_b','r','n_observations','p_value',
+             'q_fdr_within_file','harmonization_scoring_or_collision_warning','harmonization_both_mapping_approved','harmonization_potential_same_concept',
+             'harmonization_stage','harmonization_harmonization_status']
     first=True;counts=Counter();per_file=[]
     try:
         with gzip.open(outpairs,'wt',newline='') as hout:
@@ -335,14 +334,14 @@ def harmonize(args):
                     k2=d.feature_b.astype(str).map(lambda x:m.get((rel,x)))
                     if k1.isna().any() or k2.isna().any():raise ValueError('Unmapped features in '+p.name)
                     a=k1.tolist();b=k2.tolist()
-                    d['v9_concept_a']=[x['concept'] for x in a];d['v9_concept_b']=[x['concept'] for x in b]
-                    d['v9_measure_family_a']=[x['family'] for x in a];d['v9_measure_family_b']=[x['family'] for x in b]
-                    d['v9_recall_a']=[x['recall'] for x in a];d['v9_recall_b']=[x['recall'] for x in b]
-                    d['v9_scoring_or_collision_warning']=[x['warning'] or y['warning'] for x,y in zip(a,b)]
-                    d['v9_both_mapping_approved']=[x['approved'] and y['approved'] for x,y in zip(a,b)]
-                    d['v9_potential_same_concept']=[not x['concept'] or not y['concept'] or x['concept']==y['concept'] for x,y in zip(a,b)]
-                    d['v9_stage']='original_v8_aggregate_NO_RESCORING'
-                    d['v9_harmonization_status']='PROVISIONAL_UNLESS_ALL_REVIEW_CHECKS_COMPLETE'
+                    d['harmonization_concept_a']=[x['concept'] for x in a];d['harmonization_concept_b']=[x['concept'] for x in b]
+                    d['harmonization_measure_family_a']=[x['family'] for x in a];d['harmonization_measure_family_b']=[x['family'] for x in b]
+                    d['harmonization_recall_a']=[x['recall'] for x in a];d['harmonization_recall_b']=[x['recall'] for x in b]
+                    d['harmonization_scoring_or_collision_warning']=[x['warning'] or y['warning'] for x,y in zip(a,b)]
+                    d['harmonization_both_mapping_approved']=[x['approved'] and y['approved'] for x,y in zip(a,b)]
+                    d['harmonization_potential_same_concept']=[not x['concept'] or not y['concept'] or x['concept']==y['concept'] for x,y in zip(a,b)]
+                    d['harmonization_stage']='original_qc_aggregate_NO_RESCORING'
+                    d['harmonization_harmonization_status']='PROVISIONAL_UNLESS_ALL_REVIEW_CHECKS_COMPLETE'
                     d[qc_cols].to_csv(hout,index=False,header=first)
                     first=False
                     rs=[]
@@ -378,15 +377,15 @@ def harmonize(args):
         con.commit()
         strict=compare_db(con,args,True)
         related=compare_db(con,args,False)
-        pd.DataFrame(per_file).fillna(0).to_csv(args.out/'v9_pair_file_coverage.csv',index=False)
-        summ={'version':VERSION,'v8_candidate_pair_files':len(paths),'v8_candidate_pair_records':int(counts['original_candidate_rows']),
+        pd.DataFrame(per_file).fillna(0).to_csv(args.out/'harmonization_pair_file_coverage.csv',index=False)
+        summ={'qc_candidate_pair_files':len(paths),'qc_candidate_pair_records':int(counts['original_candidate_rows']),
               'retained_full_pair_qc_records':int(counts['exported_rows']),
               'pair_records_with_distinct_named_concepts':int(counts['compared_rows']),
               'same_or_unmapped_concept_pairs_kept_in_qc_not_compared':int(counts['self_or_unmapped_concept']),
               'scale_recall_aligned_cross_cohort_candidate_groups':strict,
               'related_measurement_cross_cohort_review_groups':related,
               'features_with_manual_mapping_approvals':approved}
-        write_json(args.out/'v9_harmonization_summary.json',summ)
+        write_json(args.out/'harmonization_summary.json',summ)
         print('[harmonize]',json.dumps(summ,indent=2),flush=True)
     finally:
         con.close()
@@ -420,7 +419,7 @@ def validated_corrections(args):
 
 
 def load_discovery_engine(script):
-    if not script.exists():raise FileNotFoundError('v7.2 code required for exact scoring: '+str(script))
+    if not script.exists():raise FileNotFoundError('discovery code required for exact scoring: '+str(script))
     spec=importlib.util.spec_from_file_location('association_discovery_engine',script)
     module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
     return module
@@ -440,10 +439,10 @@ def rescore(args):
         collision_files=set(coltab.file)
     if not approved and not collision_files:
         print('[rescore] No codebook-approved scoring changes. Original coefficients left unchanged.',flush=True)
-        write_json(args.out/'v9_rescoring_status.json',{'approved_corrections':0,'status':'NO_CORRECTIONS_APPLIED'})
+        write_json(args.out/'harmonization_rescoring_status.json',{'approved_corrections':0,'status':'NO_CORRECTIONS_APPLIED'})
         return
     discovery_engine=load_discovery_engine(args.discovery_script)
-    # Fix v7's sign-stripping slug not just in pair metadata but also in the
+    # Fix discovery's sign-stripping slug not just in pair metadata but also in the
     # SWAN longitudinal reconstruction, which calls the same slug function.
     original_slug=discovery_engine.slug
     def signed_slug(value):
@@ -452,23 +451,23 @@ def rescore(args):
             return 'negative_'+original_slug(text[1:])
         return original_slug(text)
     discovery_engine.slug=signed_slug
-    if not (args.discovery_dir/'file_coverage.csv').exists():raise FileNotFoundError('Missing v7 file_coverage.csv')
-    out=args.out/'corrected_v7'
-    if out.exists():raise FileExistsError(f'{out} exists: remove only after verifying or use a new --out; original v7 remains untouched')
-    build=args.out/'corrected_v7.building'
+    if not (args.discovery_dir/'file_coverage.csv').exists():raise FileNotFoundError('Missing discovery file_coverage.csv')
+    out=args.out/'corrected_discovery'
+    if out.exists():raise FileExistsError(f'{out} exists: remove only after verifying or use a new --out; original discovery remains untouched')
+    build=args.out/'corrected_discovery.building'
     if build.exists():raise FileExistsError(f'Interrupted previous build at {build}; inspect it before retrying')
     tab=read_csv(args.discovery_dir/'full_variable_audit.csv')
     score=read_csv(args.discovery_dir/'field_scoring_audit.csv')
     feat=read_csv(args.discovery_dir/'feature_eligibility_audit.csv')
     cov=read_csv(args.discovery_dir/'file_coverage.csv')
-    assert_cols(tab,['file','variable','analysis_role','source','study_id'],'v7 audit')
+    assert_cols(tab,['file','variable','analysis_role','source','study_id'],'discovery audit')
     if tab.duplicated(['file','variable']).any():raise ValueError('Ambiguous original metadata')
     changed=defaultdict(list)
     original_keys=set(zip(tab.file,tab.variable))
     for rel in collision_files:changed[rel]=[]
     for r in approved:
         key=(r['file'],r['variable'])
-        if key not in original_keys:raise ValueError(f'Approved override does not belong to original v7 audit: {key}')
+        if key not in original_keys:raise ValueError(f'Approved override does not belong to original discovery audit: {key}')
         changed[r['file']].append(r)
         hit=(tab.file==r['file'])&(tab.variable==r['variable'])
         if str(tab.loc[hit,'analysis_role'].iat[0]) in ('administrative','excluded'):
@@ -518,14 +517,14 @@ def rescore(args):
         ids=discovery_engine.normalize_ids(raw[identifier]);keep=ids.notna()
         raw=raw.loc[keep].reset_index(drop=True);ids=ids.loc[keep].reset_index(drop=True)
         X,meta,audit=discovery_engine.score_file(raw,selected,settings)
-        # V7.2 applies manual reversal only to ordinal scores. Reject any
+        # discovery applies manual reversal only to ordinal scores. Reject any
         # reversal it would ignore, rather than claiming a correction happened.
         for rr in changed[rel]:
             if rr['override_reverse'].strip():
                 found=[z for z in audit if z['variable']==rr['variable']]
                 if not found or any(z.get('kind')!='ordinal' for z in found):
-                    raise ValueError(f'v7.2 reversal unsupported for this feature kind: {rr["variable"]}; review scoring implementation')
-        # v7.2's slug() strips +/- signs, sometimes generating the SAME
+                    raise ValueError(f'discovery reversal unsupported for this feature kind: {rr["variable"]}; review scoring implementation')
+        # discovery's slug() strips +/- signs, sometimes generating the SAME
         # feature name from negative and positive category levels. Repair
         # collision keys deterministically; do not merge category levels.
         from collections import Counter as C
@@ -593,7 +592,7 @@ def rescore(args):
     original_swan=args.discovery_dir/'pairs/SWAN_all_consecutive_visit_changes.csv.gz'
     if any(cov.loc[cov.file==rel,'source'].iat[0]=='SWAN' for rel in changed):
         # Run whole SWAN longitudinal calculation on corrected metadata; it reads
-        # the original source rows and updates derived scores, never touches v7.
+        # the original source rows and updates derived scores, never touches discovery.
         swargs=SimpleNamespace(root=args.data,out=build,inventory=args.inventory,
              triage=args.triage,scope='all-measurable',min_n=args.min_n,block=args.block,threads=args.threads,
              max_categories=args.max_categories,min_prevalence=args.min_prevalence,min_wave_stems=args.min_wave_stems)
@@ -603,11 +602,11 @@ def rescore(args):
         for fname in ('swan_longitudinal_summary.json','swan_longitudinal_review.csv'):
             orig=args.discovery_dir/fname
             if orig.exists():(build/fname).symlink_to(orig.resolve())
-    write_json(build/'v9_correction_provenance.json',{'n_corrected_files':len(changed),'n_approved_variables':len(approved),'n_collision_files':len(collision_files),
+    write_json(build/'harmonization_correction_provenance.json',{'n_corrected_files':len(changed),'n_approved_variables':len(approved),'n_collision_files':len(collision_files),
          'corrected_files':summaries,'engine':str(args.discovery_script),'negative_category_feature_name_fix':True})
     build.rename(out)
-    write_json(args.out/'v9_rescoring_status.json',{'status':'COMPLETE','n_corrected_files':len(changed),
-        'n_corrected_variables':len(approved),'collision_files_recomputed':len(collision_files),'corrected_v7_overlay':str(out),'next_action':'rerun measurement_quality_control.py --stage all --discovery-dir corrected_v7 using a new QC output directory'})
+    write_json(args.out/'harmonization_rescoring_status.json',{'status':'COMPLETE','n_corrected_files':len(changed),
+        'n_corrected_variables':len(approved),'collision_files_recomputed':len(collision_files),'corrected_discovery_overlay':str(out),'next_action':'rerun measurement_quality_control.py --stage all --discovery-dir corrected_discovery using a new QC output directory'})
     print('[rescore] Corrected overlay created:',out,flush=True)
 
 
@@ -615,15 +614,15 @@ def cli():
     p=argparse.ArgumentParser(description=__doc__,formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     p.add_argument("--extra-reports", action="store_true", help="Write additional review tables.")
     p.add_argument('--stage',choices=['prepare','harmonize','rescore','all'],default='all')
-    p.add_argument('--discovery-dir','--v7',dest='discovery_dir',type=Path,default=Path('results/association_discovery'))
-    p.add_argument('--qc-dir','--v8',dest='qc_dir',type=Path,default=Path('results/measurement_quality_control'))
+    p.add_argument('--discovery-dir',dest='discovery_dir',type=Path,default=Path('results/association_discovery'))
+    p.add_argument('--qc-dir',dest='qc_dir',type=Path,default=Path('results/measurement_quality_control'))
     p.add_argument('--data',type=Path,default=Path('data'))
     p.add_argument('--out',type=Path,default=Path('results/cross_cohort_harmonization'))
     p.add_argument('--harmonization-review',type=Path,default=None)
     p.add_argument('--scoring-review',type=Path,default=None)
-    p.add_argument('--discovery-script','--v7-script',dest='discovery_script',type=Path,default=Path(__file__).resolve().with_name('association_discovery.py'))
+    p.add_argument('--discovery-script',dest='discovery_script',type=Path,default=Path(__file__).resolve().with_name('association_discovery.py'))
     p.add_argument('--inventory',type=Path,default=Path('results/cross_dataset_inventory/all_variables.csv'))
-    p.add_argument('--triage',type=Path,default=Path('results/symptom_discovery_v5/all_candidate_triage.csv'))
+    p.add_argument('--triage',type=Path,default=Path('results/symptom_discovery/all_candidate_triage.csv'))
     p.add_argument('--chunk',type=int,default=50000)
     p.add_argument('--suggestion-min-similarity',type=float,default=0.66)
     p.add_argument('--min-n',type=int,default=80)

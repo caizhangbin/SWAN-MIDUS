@@ -349,7 +349,7 @@ def screen(args):
     preserved=set()
     if args.resume:
         # Resume the *same* screening settings and full-variable audit. The
-        # pre-v7.2 summary did not record every CLI knob, so the caller must
+        # older summary did not record every CLI knob, so the caller must
         # keep the same min-n, scope, maximum categories, prevalence and inputs.
         path_coverage=args.out/'file_coverage.csv'
         if not path_coverage.exists():
@@ -714,7 +714,7 @@ def cli():
     p.add_argument('--stage',choices=['prepare','screen','swan-longitudinal','compare','all'],default='all')
     p.add_argument('--root',type=Path,default=Path('data'))
     p.add_argument('--inventory',type=Path,default=Path('results/cross_dataset_inventory/all_variables.csv'))
-    p.add_argument('--triage',type=Path,default=Path('results/symptom_discovery_v5/all_candidate_triage.csv'))
+    p.add_argument('--triage',type=Path,default=Path('results/symptom_discovery/all_candidate_triage.csv'))
     p.add_argument('--out',type=Path,default=Path('results/association_discovery'))
     p.add_argument('--scope',choices=['all-measurable','symptom'],default='all-measurable',help='Default is all nonadministrative numeric fields, no symptom shortlist.')
     p.add_argument('--min-n',type=int,default=80)

@@ -19,29 +19,29 @@ def load(filename):
 class StatsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.v10 = load('statistical_validation.py')
-        cls.v9 = load('cross_cohort_harmonization.py')
+        cls.validation = load('statistical_validation.py')
+        cls.harmonization = load('cross_cohort_harmonization.py')
 
     def test_bh_q_values(self):
-        got = self.v10.bh([.01,.04,.03,np.nan])
+        got = self.validation.bh([.01,.04,.03,np.nan])
         np.testing.assert_allclose(got[:3],[.03,.04,.04])
         self.assertTrue(np.isnan(got[3]))
 
     def test_fisher_ci(self):
-        low,high = self.v10.approximated_ci([0.30,0.0],[100,100])
+        low,high = self.validation.approximated_ci([0.30,0.0],[100,100])
         self.assertLess(low[0],.30)
         self.assertGreater(high[0],.30)
         self.assertLess(low[1],0)
         self.assertGreater(high[1],0)
 
     def test_within_person_does_not_receive_fisher_ci(self):
-        low,high = self.v10.approximated_ci([.5],[3])
+        low,high = self.validation.approximated_ci([.5],[3])
         self.assertTrue(np.isnan(low[0]))
         self.assertTrue(np.isnan(high[0]))
 
     def test_numpy_scalar_json_fix(self):
         value={'n':np.int64(7),'r':np.float64(.5)}
-        encoded=json.dumps(value,default=self.v9.json_numpy_scalar)
+        encoded=json.dumps(value,default=self.harmonization.json_numpy_scalar)
         self.assertEqual(json.loads(encoded),{'n':7,'r':.5})
 
 if __name__=='__main__':unittest.main()

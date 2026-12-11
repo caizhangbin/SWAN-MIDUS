@@ -57,9 +57,9 @@ class WorkflowTest(unittest.TestCase):
                 self.assertEqual(summary['status_counts']['ok'],6)
             run('scripts/verify_run.py','--results',results)
             run('scripts/verify_run.py','--results',results,'--stage','random_forest','--stage','elastic_net')
-            summary = json.loads((validation/'v10_statistical_validation_summary.json').read_text())
-            self.assertEqual(summary['full_v7_fdr_scan']['n_v7_tests_in_fdr_family'],6)
-            self.assertEqual(summary['full_v7_fdr_scan']['candidate_p_values_not_located_in_original_v7'],0)
+            summary = json.loads((validation/'statistical_validation_summary.json').read_text())
+            self.assertEqual(summary['full_discovery_fdr_scan']['n_discovery_tests_in_fdr_family'],6)
+            self.assertEqual(summary['full_discovery_fdr_scan']['candidate_p_values_not_located_in_original_discovery'],0)
 
 
 if __name__ == '__main__':

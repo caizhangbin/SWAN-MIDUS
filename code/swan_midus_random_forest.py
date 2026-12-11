@@ -20,8 +20,8 @@ from sklearn.model_selection import GroupShuffleSplit
 from sklearn.pipeline import make_pipeline
 
 
-def load_v7(path):
-    spec = importlib.util.spec_from_file_location('v7', path)
+def load_discovery(path):
+    spec = importlib.util.spec_from_file_location('discovery', path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -56,7 +56,7 @@ def main(model_kind='random_forest'):
     p = argparse.ArgumentParser(description=description)
     p.add_argument('--root', type=Path, default=Path('data'))
     p.add_argument('--audit', type=Path, default=Path('results/association_discovery/full_variable_audit.csv'))
-    p.add_argument('--discovery-script', '--v7-script', dest='v7_script', type=Path,
+    p.add_argument('--discovery-script', dest='discovery_script', type=Path,
                    default=Path(__file__).resolve().with_name('association_discovery.py'))
     p.add_argument('--out', type=Path, default=Path('results') / model_kind)
     p.add_argument('--min-n', type=int, default=80)
@@ -82,12 +82,12 @@ def main(model_kind='random_forest'):
     if not rf and (a.alpha <= 0 or a.C <= 0 or not 0 < a.l1_ratio < 1 or a.max_iter < 1):
         p.error('Use positive alpha, C and max-iter, and 0 < l1-ratio < 1')
     a.out.mkdir(parents=True, exist_ok=True)
-    v7 = load_v7(a.v7_script)
+    discovery = load_discovery(a.discovery_script)
     audit = pd.read_csv(a.audit, dtype=str, keep_default_na=False)
     db = sqlite3.connect(a.out/f'{prefix}_checkpoint.sqlite')
     db.execute('CREATE TABLE IF NOT EXISTS results (file TEXT, target TEXT, payload TEXT, importance TEXT, PRIMARY KEY(file,target))')
     db.execute('CREATE TABLE IF NOT EXISTS config (signature TEXT)')
-    sig = hashlib.sha256(a.audit.read_bytes()+a.v7_script.read_bytes()+Path(__file__).read_bytes()+model_kind.encode()+json.dumps({k:str(v) for k,v in vars(a).items() if k not in ('threads','out')},sort_keys=True).encode()).hexdigest()
+    sig = hashlib.sha256(a.audit.read_bytes()+a.discovery_script.read_bytes()+Path(__file__).read_bytes()+model_kind.encode()+json.dumps({k:str(v) for k,v in vars(a).items() if k not in ('threads','out')},sort_keys=True).encode()).hexdigest()
     old = db.execute('SELECT signature FROM config').fetchone()
     if old and old[0]!=sig:
         raise ValueError('Settings changed; use a new output directory.')
@@ -102,7 +102,7 @@ def main(model_kind='random_forest'):
         source, study = g.source.iloc[0], g.study_id.iloc[0]
         base = dict(file=file,source=source,study_id=study)
         selected = g[~g.analysis_role.isin(['excluded','administrative'])]
-        identifier = next((x for x in v7.IDS.get(source,()) if x in set(g.variable)),None)
+        identifier = next((x for x in discovery.IDS.get(source,()) if x in set(g.variable)),None)
         if identifier is None or selected.empty:
             save(file,'__file__',base|dict(status='no_trusted_id_or_features')); continue
         if not (a.root/file).is_file():
@@ -111,11 +111,11 @@ def main(model_kind='random_forest'):
         if '__complete__' in done: continue
         try:
             raw = pd.read_stata(a.root/file,columns=sorted(set(selected.variable)|{identifier}),convert_categoricals=False,convert_missing=False)
-            ids = v7.normalize_ids(raw[identifier]); mask = ids.notna()
+            ids = discovery.normalize_ids(raw[identifier]); mask = ids.notna()
             raw = raw.loc[mask].reset_index(drop=True); ids = ids.loc[mask].reset_index(drop=True)
             if ids.nunique()<a.min_n:
                 save(file,'__file__',base|dict(status='too_few_people')); continue
-            X, meta, _ = v7.score_file(raw,selected,a)
+            X, meta, _ = discovery.score_file(raw,selected,a)
             X[~np.isfinite(X)] = np.nan
             # Use a fixed participant split for every target in this file.
             train,test = next(GroupShuffleSplit(n_splits=1,test_size=.25,random_state=a.seed).split(X,groups=ids))

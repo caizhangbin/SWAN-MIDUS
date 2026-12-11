@@ -41,7 +41,7 @@ python code/dataset_inventory.py --root data --out results/cross_dataset_invento
 
 Check `dataset_files.csv` and `inventory_summary.json` for missing or unreadable files. `all_variables.csv` is the input to the discovery stage.
 
-## 2. Association discovery (v7.2)
+## 2. Association discovery
 
 Screens all eligible measurements and calculates pairwise correlations within each dataset, person-centered diary correlations and consecutive-visit changes in SWAN. Positive, negative and nonsignificant associations are retained.
 
@@ -57,7 +57,7 @@ Adjust `--threads` to the Azure instance. Use `--resume` with the same input and
 
 Main outputs: `full_variable_audit.csv`, `feature_eligibility_audit.csv`, `field_scoring_audit.csv`, `file_coverage.csv`, `screen_summary.json` and the compressed files under `pairs/`.
 
-## 3. Measurement quality control (v8)
+## 3. Measurement quality control
 
 Classifies measurements, identifies possible scoring problems and duplicate feature definitions, and extracts symptom-candidate pairs from the full screening results.
 
@@ -69,9 +69,9 @@ python code/measurement_quality_control.py \
 
 Use `--resume` to reuse completed filtering files if the inputs are unchanged. The audit and filtering steps can also be run separately with `--stage audit` or `--stage filter`.
 
-Main outputs: `full_variable_review_v8.csv`, `feature_review_v8.csv`, `candidate_pairs/`, `v8_audit_summary.json` and `v8_filter_summary.json`.
+Main outputs: `full_variable_review.csv`, `feature_review.csv`, `candidate_pairs/`, `qc_audit_summary.json` and `qc_filter_summary.json`.
 
-## 4. Cross-cohort harmonization (v9)
+## 4. Cross-cohort harmonization
 
 Matches measurements by concept, scoring family and recall period, and creates review tables for SWAN and MIDUS comparisons.
 
@@ -83,11 +83,11 @@ python code/cross_cohort_harmonization.py \
   --chunk 50000 --suggestion-min-similarity 0.70
 ```
 
-Main outputs: `v9_all_candidate_pair_QC.csv.gz`, `v9_scale_recall_aligned_cross_cohort_candidates.csv.gz`, `scoring_review_ALL_VARIABLES.csv`, `harmonization_review_ALL_FEATURES.csv` and `cross_source_question_SUGGESTIONS.csv.gz`.
+Main outputs: `harmonization_all_candidate_pair_QC.csv.gz`, `harmonization_scale_recall_aligned_cross_cohort_candidates.csv.gz`, `scoring_review_ALL_VARIABLES.csv`, `harmonization_review_ALL_FEATURES.csv` and `cross_source_question_SUGGESTIONS.csv.gz`.
 
-To apply mapping decisions, edit the harmonization review table, then rerun `--stage harmonize` with `--harmonization-review PATH`. Scoring changes require a separate `--stage rescore` run with the reviewed scoring table (`--scoring-review PATH`) and original data (`--data PATH`). This creates a `corrected_v7/` overlay; use it as the discovery input when rerunning QC, harmonization and validation in new output directories.
+To apply mapping decisions, edit the harmonization review table, then rerun `--stage harmonize` with `--harmonization-review PATH`. Scoring changes require a separate `--stage rescore` run with the reviewed scoring table (`--scoring-review PATH`) and original data (`--data PATH`). This creates a `corrected_discovery/` overlay; use it as the discovery input when rerunning QC, harmonization and validation in new output directories.
 
-## 5. Statistical validation (v10)
+## 5. Statistical validation
 
 Calculates confidence intervals, multiple-testing corrections, MIDUS Original versus Refresher comparisons and effect-equivalence tests.
 
@@ -103,10 +103,10 @@ python code/statistical_validation.py \
 
 Main outputs:
 
-- `v10_all_candidate_statistical_audit.csv.gz`
-- `v10_independent_original_vs_refresher_ALL.csv.gz`
-- `v10_related_measurements_ALL_FOR_REVIEW.csv.gz` (when available)
-- `v10_statistical_validation_summary.json`
+- `validation_all_candidate_statistical_audit.csv.gz`
+- `validation_independent_original_vs_refresher_ALL.csv.gz`
+- `validation_related_measurements_ALL_FOR_REVIEW.csv.gz` (when available)
+- `statistical_validation_summary.json`
 
 ## 6. Random forest
 
@@ -152,6 +152,6 @@ python scripts/verify_run.py --stage random_forest --stage elastic_net
 
 The optional `--extra-reports` flag on the discovery, QC, harmonization and statistical validation scripts writes additional review tables. Discovery and QC also have older cross-cohort comparison steps (`--stage compare` and `--stage replicate`). Neither is required for steps 4–5.
 
-For older results directories named `full_discovery_v7_1`, `full_discovery_v8`, `full_discovery_v9` or `full_discovery_v10`, pass the actual directory paths with the relevant command-line options. The v8–v10 filenames and analytical columns are largely unchanged; the redundant `v10_clinically_validated` column and narrative summary fields have been removed.
+Output filenames and columns use descriptive names. Earlier intermediate results with a different naming scheme must be migrated or regenerated before reuse.
 
 See [analysis notes](docs/ANALYSIS_NOTES.md) for details on scoring, FDR, repeated observations and model evaluation.

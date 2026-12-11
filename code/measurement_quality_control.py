@@ -18,7 +18,6 @@ import warnings
 import numpy as np
 import pandas as pd
 
-VERSION='8.0.0'
 KEYS=['file','variable']
 REQUIRED_AUDIT={'file','variable','variable_label','value_labels_json','analysis_role','source','study_id'}
 REQUIRED_FEATURE={'file','feature','variable','kind','role','concept','mapping_status','code_basis','direction','crossmatch_status'}
@@ -28,7 +27,7 @@ REQUIRED_SCORE={'file','variable','reason','code_basis','suspected_unlabelled_se
 # stress, tests of cognition, dates, and medications aren't direct symptoms.
 SYM=re.compile(r"\b(?:aches?|aching|backache|headaches?|migraine|pain(?:ful|s)?|soreness|sore|stiffness|stiff|cramps?|fatigue|fatigued|tiredness|tired|exhaustion|nausea|nauseous|vomit(?:ing)?|diarrh(?:ea|oea)|constipat(?:ion|ed)|bloat(?:ing)?|heartburn|acid reflux|poor appetite|loss of appetite|dizziness|dizzy|vertigo|hot flash(?:es)?|flushes|night sweats?|sweating|chills?|fever|palpitations?|racing heart|chest tightness|chest pain|shortness of breath|breathlessness|wheez(?:e|ing)|cough(?:ing)?|urinary leakage|urine leakage|incontinence|burning urination|vaginal dryness|dry vagina|vaginal itching|spotting|menstrual cramps?|period pain|insomnia|sleep disturbances?|sleep problems?|trouble (?:falling|staying) asleep|waking (?:up|early)|wake(?:ning|fulness)?|restless sleep|trouble sleeping|difficulty sleeping|unable to sleep|sleep quality|nervousness|nervous|anxiety|anxious|panic|irritab(?:ility|le)|angry|anger|sadness|sad|depress(?:ed|ion)|feeling blue|felt blue|hopelessness|hopeless|feeling upset|felt upset|loneliness|lonely|mood swings?|mood changes?|forgetfulness|forgetful|memory problems?|memory loss|difficulty concentrating|trouble concentrating|poor concentration|muscle weakness|weakness|numbness|tingling|joint pain|muscle soreness|swelling|itching|rash|sore throat|dry eyes|blurry vision|blurred vision)\b",re.I)
 # Strong negative evidence overrides symptom words only for *direct* classification;
-# the item is preserved in the full metadata and original v7 pairs.
+# the item is preserved in the full metadata and original discovery pairs.
 CONTEXT=re.compile(r"\b(?:employment|employed|unemployed|work\s+load|workload|job|income|earnings|salary|wages?|paying bills?|monthly bills?|financial|money|household|number of (?:children|kids|family|people|relatives)|biological children|living children|children in|spouse|partner employment|married|cohabitation|education|school|degree|occupation|commut|travel|nights? away|flaxseed|diet (?:to|for)|nutritious diet|supplement|antidepressant (?:use|medication)|medication|hormone(?:s)? (?:use|taken|therapy)|drug|prescription|treatment|alcohol|smok(?:e|ing)|cigarettes?|recreational|vaccination|diagnosed by doctor|diagnosed with|physician said|ever been diagnosed|family history|heart disease in family|genetic history|health insurance|insurance|interview(?:er)?|sample identif|batch|serial|study site|reference number|reason for|other reasons? for|used to (?:treat|prevent)|prevent (?:symptoms|illness)|activities? because of|days? missed|reason not|number of insect bites)\b",re.I)
 TEST=re.compile(r"\b(?:digit span|digits? backward|digits? forward|word list|recall(?:ed)? number|stop and go|switch task|reaction time|neuropsych|cognitive test|test score|performance score|actigra|activity counts?|average activity|avg activity|avg sleep bouts?|sleep start day|sleep end day|epoch|accelerometer|blood pressure|bmi\b|body mass|waist circumference|blood sample|serum|urine analy|neuro:|autonomic:|hormone level|cortisol|glucose|cholesterol|biomarker|laboratory measure|genetic marker|assay|fractional anisotropy)\b",re.I)
 ADMIN=re.compile(r"\b(?:respondent id|participant id|family number|serial number|sample (?:id|identification|number)|interview(?:er)? (?:id|number|date)|start time|end time|birth date|survey version|record id|batch|barcode|visit date|visit number|date results|status of interview|completion status|case number|variable label)\b",re.I)
@@ -103,7 +102,7 @@ def classify(row):
 def load_audits(discovery_dir):
     paths=[discovery_dir/'full_variable_audit.csv',discovery_dir/'field_scoring_audit.csv',discovery_dir/'feature_eligibility_audit.csv',discovery_dir/'file_coverage.csv',discovery_dir/'screen_summary.json']
     missing=[str(p) for p in paths if not p.is_file()]
-    if missing:raise FileNotFoundError('Missing v7 outputs: '+'; '.join(missing))
+    if missing:raise FileNotFoundError('Missing discovery outputs: '+'; '.join(missing))
     inv=pd.read_csv(paths[0],dtype=str,keep_default_na=False,low_memory=False)
     score=pd.read_csv(paths[1],dtype=str,keep_default_na=False,low_memory=False)
     feat=pd.read_csv(paths[2],dtype=str,keep_default_na=False,low_memory=False)
@@ -113,9 +112,9 @@ def load_audits(discovery_dir):
         if not cols.issubset(frame.columns):raise ValueError(f'{name} missing {sorted(cols-set(frame.columns))}')
     for name,frame,cols in [('inventory',inv,KEYS),('scoring',score,KEYS)]:
         if frame.duplicated(cols).any():raise ValueError(f'{name} has duplicate keys {cols}; investigate before merging')
-    # v7 can create identical feature names for distinct signed nominal levels
+    # discovery can create identical feature names for distinct signed nominal levels
     # (e.g. -1.0 and +1.0). Never silently assign either meaning to the pair.
-    feat['v8_feature_collision']=feat.duplicated(['file','feature'],keep=False)
+    feat['qc_feature_collision']=feat.duplicated(['file','feature'],keep=False)
     expected = set(inv.file)
     analyzed = int(cov.reason.eq('analyzed').sum())
     if (int(sm.get('errors',-1)) != 0 or not analyzed
@@ -128,26 +127,26 @@ def load_audits(discovery_dir):
 def metadata_table(discovery_dir, out, extra_reports=False):
     inv,score,feat,cov,sm=load_audits(discovery_dir)
     out.mkdir(parents=True,exist_ok=True)
-    inv['v8_class'],inv['v8_evidence']=zip(*inv.to_dict('records') and [classify(r) for r in inv.to_dict('records')])
-    inv['v8_approved']=inv.apply(verified,axis=1)
+    inv['qc_class'],inv['qc_evidence']=zip(*inv.to_dict('records') and [classify(r) for r in inv.to_dict('records')])
+    inv['qc_approved']=inv.apply(verified,axis=1)
     inv['item_core']=inv.apply(lambda r:question_core(r.get('question_text') or r['variable_label']),axis=1)
-    inv['v8_recall']=inv.apply(lambda r:recall(r.get('recall_period') or r.get('proposed_recall'),r['variable_label']),axis=1)
-    inv['v8_response_signature']=inv.value_labels_json.map(response_signature)
-    inv['v8_questionnaire_validity']='metadata_only_unverified'
+    inv['qc_recall']=inv.apply(lambda r:recall(r.get('recall_period') or r.get('proposed_recall'),r['variable_label']),axis=1)
+    inv['qc_response_signature']=inv.value_labels_json.map(response_signature)
+    inv['qc_questionnaire_validity']='metadata_only_unverified'
     def merge_status(r):
-        if r['v8_approved']:return 'user_reviewed_metadata_checks_only'
-        if r['v8_class']=='direct_symptom_candidate':return 'priority_codebook_review'
-        if r['v8_class']=='conditional_symptom_candidate':return 'conditional_eligibility_review'
-        if r['v8_class']=='possible_symptom_review':return 'manual_classification_review'
+        if r['qc_approved']:return 'user_reviewed_metadata_checks_only'
+        if r['qc_class']=='direct_symptom_candidate':return 'priority_codebook_review'
+        if r['qc_class']=='conditional_symptom_candidate':return 'conditional_eligibility_review'
+        if r['qc_class']=='possible_symptom_review':return 'manual_classification_review'
         return 'not_a_direct_symptom_candidate'
     inv['review_action']=inv.apply(merge_status,axis=1)
-    s=score[KEYS+['reason','code_basis','suspected_unlabelled_sentinel','direction','kind']].rename(columns={'reason':'v7_eligibility','kind':'v7_kind','direction':'v7_direction'})
+    s=score[KEYS+['reason','code_basis','suspected_unlabelled_sentinel','direction','kind']].rename(columns={'reason':'discovery_eligibility','kind':'discovery_kind','direction':'discovery_direction'})
     inv=inv.merge(s,on=KEYS,how='left',validate='one_to_one')
     inv['scoring_sentinel_warning']=inv.suspected_unlabelled_sentinel.astype(str).str.lower().eq('true')
     inv['scoring_code_review']=inv.code_basis.fillna('').str.contains('unverified|unlabeled|prior_proposal|manual_unverified',case=False,regex=True)
     inv['affected_correlations_need_rescreen']=inv.scoring_sentinel_warning
-    inv.to_csv(out/'full_variable_review_v8.csv',index=False)
-    rep=inv.loc[inv.scoring_sentinel_warning|((inv.v8_class.isin(['direct_symptom_candidate','conditional_symptom_candidate','possible_symptom_review']))&inv.scoring_code_review),KEYS+['source','study_id','variable_label','v8_class','v7_eligibility','code_basis','v7_direction','suspected_unlabelled_sentinel','review_action']].copy()
+    inv.to_csv(out/'full_variable_review.csv',index=False)
+    rep=inv.loc[inv.scoring_sentinel_warning|((inv.qc_class.isin(['direct_symptom_candidate','conditional_symptom_candidate','possible_symptom_review']))&inv.scoring_code_review),KEYS+['source','study_id','variable_label','qc_class','discovery_eligibility','code_basis','discovery_direction','suspected_unlabelled_sentinel','review_action']].copy()
     rep['reanalysis_status']='REVIEW_CODES_FIRST_DO_NOT_AUTOCORRECT'
     rep['override_valid_codes_json']=''
     rep['override_reverse']=''
@@ -155,14 +154,14 @@ def metadata_table(discovery_dir, out, extra_reports=False):
     if extra_reports:
         rep.to_csv(out/'targeted_rescoring_review_manifest.csv',index=False)
     # Distinguish exact repeated question labels from duplicated *measurements*.
-    dup=inv[inv.v8_response_signature.ne('')].copy()
-    dg=dup.groupby(['file','item_core','v8_response_signature'],dropna=False).filter(lambda x:len(x)>1)
+    dup=inv[inv.qc_response_signature.ne('')].copy()
+    dg=dup.groupby(['file','item_core','qc_response_signature'],dropna=False).filter(lambda x:len(x)>1)
     if extra_reports:
         dg.to_csv(out/'potential_duplicate_questions_WITHIN_FILE.csv',index=False)
-    feat.loc[feat.v8_feature_collision].to_csv(out/'feature_name_collisions_REQUIRE_RESCREEN.csv',index=False)
-    qc=feat.merge(inv[KEYS+['v8_class','v8_evidence','v8_approved','item_core','v8_recall','v8_response_signature','scoring_sentinel_warning','scoring_code_review','review_action']],on=KEYS,how='left',validate='many_to_one')
-    if qc.v8_class.isna().any():raise ValueError('Some feature metadata did not find inventory rows: cannot classify')
-    qc.loc[qc.v8_feature_collision,'v8_class']='unresolved_feature_name_collision'
+    feat.loc[feat.qc_feature_collision].to_csv(out/'feature_name_collisions_REQUIRE_RESCREEN.csv',index=False)
+    qc=feat.merge(inv[KEYS+['qc_class','qc_evidence','qc_approved','item_core','qc_recall','qc_response_signature','scoring_sentinel_warning','scoring_code_review','review_action']],on=KEYS,how='left',validate='many_to_one')
+    if qc.qc_class.isna().any():raise ValueError('Some feature metadata did not find inventory rows: cannot classify')
+    qc.loc[qc.qc_feature_collision,'qc_class']='unresolved_feature_name_collision'
     qc=qc.drop_duplicates(['file','feature'],keep='first').copy()
     def subtype(row):
         k=str(row['kind'])
@@ -170,16 +169,16 @@ def metadata_table(discovery_dir, out, extra_reports=False):
         if k in ('binary_numeric','binary_explicit'):return 'binary'
         if k.startswith('ordinal'):return 'ordinal'
         return k
-    qc['v8_measure_kind']=qc.apply(subtype,axis=1)
-    qc['v8_loose_concept']=qc['concept'].map(norm)
-    qc['v8_loose_concept']=qc['v8_loose_concept'].mask(qc['v8_loose_concept'].eq(''),qc['item_core'])
-    qc['v8_strict_item_key']=qc.apply(lambda r: digest('|'.join([r.item_core,r.v8_recall,r.v8_measure_kind,r.v8_response_signature]))
-         if r.v8_response_signature and r.item_core and r.v8_class in ('direct_symptom_candidate','conditional_symptom_candidate') else '',axis=1)
+    qc['qc_measure_kind']=qc.apply(subtype,axis=1)
+    qc['qc_loose_concept']=qc['concept'].map(norm)
+    qc['qc_loose_concept']=qc['qc_loose_concept'].mask(qc['qc_loose_concept'].eq(''),qc['item_core'])
+    qc['qc_strict_item_key']=qc.apply(lambda r: digest('|'.join([r.item_core,r.qc_recall,r.qc_measure_kind,r.qc_response_signature]))
+         if r.qc_response_signature and r.item_core and r.qc_class in ('direct_symptom_candidate','conditional_symptom_candidate') else '',axis=1)
     # Concept signature is advisory, not a harmonization conclusion.
-    qc['v8_loose_key']=qc.apply(lambda r: digest(norm(r.v8_loose_concept)) if r.v8_loose_concept and r.v8_class in ('direct_symptom_candidate','conditional_symptom_candidate','possible_symptom_review') else '',axis=1)
-    qc['v8_pair_scoring_flag']=qc.scoring_sentinel_warning.astype(bool)|qc.scoring_code_review.astype(bool)|qc.v8_feature_collision.astype(bool)
-    qc['v8_original_mapping']=qc.crossmatch_status
-    qc.to_csv(out/'feature_review_v8.csv',index=False)
+    qc['qc_loose_key']=qc.apply(lambda r: digest(norm(r.qc_loose_concept)) if r.qc_loose_concept and r.qc_class in ('direct_symptom_candidate','conditional_symptom_candidate','possible_symptom_review') else '',axis=1)
+    qc['qc_pair_scoring_flag']=qc.scoring_sentinel_warning.astype(bool)|qc.scoring_code_review.astype(bool)|qc.qc_feature_collision.astype(bool)
+    qc['qc_original_mapping']=qc.crossmatch_status
+    qc.to_csv(out/'feature_review.csv',index=False)
     # SWAN longitudinal stems: metadata QC for all repeated variables, without
     # assuming the same name guarantees stable meaning or coding over visits.
     sw=inv[inv.source.eq('SWAN')].copy()
@@ -189,30 +188,30 @@ def metadata_table(discovery_dir, out, extra_reports=False):
     if len(sw):
         stem=sw.groupby('stem').agg(n_variable_appearances=('variable','size'),
             n_files=('file','nunique'),
-            v8_roles=('v8_class',lambda z:';'.join(sorted(set(z)))),
+            qc_roles=('qc_class',lambda z:';'.join(sorted(set(z)))),
             n_scoring_warnings=('scoring_sentinel_warning','sum'),
-            n_distinct_value_label_signatures=('v8_response_signature','nunique'),
+            n_distinct_value_label_signatures=('qc_response_signature','nunique'),
             example_label=('variable_label','first')).reset_index()
         stem['longitudinal_harmonization_status']='UNVERIFIED_REPEAT_STEM_AND_SCALE'
     else:
-        stem=pd.DataFrame(columns=['stem','n_files','v8_roles','n_scoring_warnings','example_label'])
+        stem=pd.DataFrame(columns=['stem','n_files','qc_roles','n_scoring_warnings','example_label'])
     if extra_reports:
-        stem.to_csv(out/'swan_longitudinal_stem_review_v8.csv',index=False)
+        stem.to_csv(out/'swan_longitudinal_stem_review.csv',index=False)
 
-    strict_items=qc[qc.v8_strict_item_key.ne('')].copy()
-    groups=strict_items.groupby('v8_strict_item_key').agg(n_features=('feature','size'),n_files=('file','nunique'),n_studies=('study_id','nunique'),n_sources=('source','nunique'),question_examples=('label',lambda a:' | '.join(list(dict.fromkeys(a.astype(str)))[:3])),kind=('v8_measure_kind','first'),recall=('v8_recall','first')).reset_index()
+    strict_items=qc[qc.qc_strict_item_key.ne('')].copy()
+    groups=strict_items.groupby('qc_strict_item_key').agg(n_features=('feature','size'),n_files=('file','nunique'),n_studies=('study_id','nunique'),n_sources=('source','nunique'),question_examples=('label',lambda a:' | '.join(list(dict.fromkeys(a.astype(str)))[:3])),kind=('qc_measure_kind','first'),recall=('qc_recall','first')).reset_index()
     if extra_reports:
-        groups.to_csv(out/'strict_question_groups_v8.csv',index=False)
-    summary={'version':VERSION,'inventory_rows':int(len(inv)),'screened_features':int(len(qc)),'v8_class_counts':inv.v8_class.value_counts().to_dict(),'scoring_sentinel_field_warnings':int(inv.scoring_sentinel_warning.sum()),'scoring_review_rows':int(len(rep)),'strict_item_groups':int(len(groups)),'swan_longitudinal_stems_with_metadata':int(len(stem)), 'within_file_duplicate_question_rows':int(len(dg)), 'feature_name_collisions':int(feat.v8_feature_collision.sum()), 'v7_errors':sm['errors']}
-    (out/'v8_audit_summary.json').write_text(json.dumps(summary,indent=2))
+        groups.to_csv(out/'strict_question_groups.csv',index=False)
+    summary={'inventory_rows':int(len(inv)),'screened_features':int(len(qc)),'qc_class_counts':inv.qc_class.value_counts().to_dict(),'scoring_sentinel_field_warnings':int(inv.scoring_sentinel_warning.sum()),'scoring_review_rows':int(len(rep)),'strict_item_groups':int(len(groups)),'swan_longitudinal_stems_with_metadata':int(len(stem)), 'within_file_duplicate_question_rows':int(len(dg)), 'feature_name_collisions':int(feat.qc_feature_collision.sum()), 'discovery_errors':sm['errors']}
+    (out/'qc_audit_summary.json').write_text(json.dumps(summary,indent=2))
     print('[audit]',json.dumps(summary,indent=2),flush=True)
     return qc, cov
 
 def load_meta(out):
-    f=out/'feature_review_v8.csv'
+    f=out/'feature_review.csv'
     if not f.exists():raise FileNotFoundError('Run --stage audit first; missing '+str(f))
     a=pd.read_csv(f,dtype=str,keep_default_na=False,low_memory=False)
-    if a.duplicated(['file','feature']).any():raise ValueError('Duplicate feature keys in v8 metadata')
+    if a.duplicated(['file','feature']).any():raise ValueError('Duplicate feature keys in qc metadata')
     return a
 
 def tier(c):
@@ -225,16 +224,16 @@ def correct_bool(series):return series.astype(str).str.lower().isin(['true','1',
 def pair_metadata(z, a):
     # a holds one physical file's feature mappings, including categorical levels.
     for side in ('a','b'):
-        for col in ['v8_class','v8_strict_item_key','v8_loose_key','v8_pair_scoring_flag','v8_measure_kind','v8_recall','item_core','label','v8_approved']:
+        for col in ['qc_class','qc_strict_item_key','qc_loose_key','qc_pair_scoring_flag','qc_measure_kind','qc_recall','item_core','label','qc_approved']:
             z[f'{col}_{side}']=z[f'feature_{side}'].map(a[col].to_dict())
     for side in ('a','b'):
-        z[f'tier_{side}']=z[f'v8_class_{side}'].map(tier).fillna(0).astype('int8')
-    z['v8_pair_tier']=np.where((z.tier_a==2)&(z.tier_b==2),'direct_direct',
+        z[f'tier_{side}']=z[f'qc_class_{side}'].map(tier).fillna(0).astype('int8')
+    z['qc_pair_tier']=np.where((z.tier_a==2)&(z.tier_b==2),'direct_direct',
                             np.where((z.tier_a>=1)&(z.tier_b>=1),'broad_symptom_candidates','other'))
-    z['v8_scoring_warning']=correct_bool(z['v8_pair_scoring_flag_a'])|correct_bool(z['v8_pair_scoring_flag_b'])
-    a1=z.v8_strict_item_key_a.astype(str); b1=z.v8_strict_item_key_b.astype(str)
-    z['v8_same_question_signature']=(a1.ne('')&a1.eq(b1))
-    z['v8_review_priority']=np.select([z.v8_same_question_signature,z.v8_scoring_warning,z.v8_pair_tier.eq('direct_direct')],
+    z['qc_scoring_warning']=correct_bool(z['qc_pair_scoring_flag_a'])|correct_bool(z['qc_pair_scoring_flag_b'])
+    a1=z.qc_strict_item_key_a.astype(str); b1=z.qc_strict_item_key_b.astype(str)
+    z['qc_same_question_signature']=(a1.ne('')&a1.eq(b1))
+    z['qc_review_priority']=np.select([z.qc_same_question_signature,z.qc_scoring_warning,z.qc_pair_tier.eq('direct_direct')],
              ['POSSIBLE_DUPLICATE_MEASUREMENT','SCORING_REVIEW_NEEDED','DIRECT_SYMPTOMS_METADATA_ONLY'],default='BROAD_UNVERIFIED_CANDIDATES')
     return z
 
@@ -282,28 +281,28 @@ def pair_filter(discovery_dir,out,chunk, resume=False):
                 counts['all_between_rows']+=len(df)
                 # No top-k or significance filtering. All pairs involving two plausible symptom items are retained.
                 d=pair_metadata(df,meta)
-                if d.v8_class_a.isna().any() or d.v8_class_b.isna().any():
+                if d.qc_class_a.isna().any() or d.qc_class_b.isna().any():
                     raise ValueError('Unmapped pair features in '+str(path))
-                all_tiers=d.v8_pair_tier.value_counts().to_dict()
+                all_tiers=d.qc_pair_tier.value_counts().to_dict()
                 for k,v in all_tiers.items():counts[k]+=int(v)
-                keep=d.v8_pair_tier.ne('other')
+                keep=d.qc_pair_tier.ne('other')
                 d=d.loc[keep].copy()
                 counts['retained_symptom_candidates']+=len(d)
-                counts['scoring_warning_pairs']+=int(d.v8_scoring_warning.sum())
-                counts['same_question_signature_pairs']+=int(d.v8_same_question_signature.sum())
+                counts['scoring_warning_pairs']+=int(d.qc_scoring_warning.sum())
+                counts['same_question_signature_pairs']+=int(d.qc_same_question_signature.sum())
                 # Output still contains all original coefficients and p-values.
                 if not d.empty:
                     d.to_csv(h,index=False,header=first)
                     first=False
             if first:
-                pd.DataFrame(columns=required+['v8_pair_tier','v8_scoring_warning','v8_review_priority','v8_strict_item_key_a','v8_strict_item_key_b','v8_loose_key_a','v8_loose_key_b']).to_csv(h,index=False)
+                pd.DataFrame(columns=required+['qc_pair_tier','qc_scoring_warning','qc_review_priority','qc_strict_item_key_a','qc_strict_item_key_b','qc_loose_key_a','qc_loose_key_b']).to_csv(h,index=False)
         tmp.replace(dest)
         stats={'file':rel,'analysis_file_type':'within_daily' if path.name.endswith('_within_daily.csv.gz') else 'between','pair_file':str(dest.relative_to(out)),**counts}
         checkpoint.write_text(json.dumps({'source_size':path.stat().st_size,'source_mtime_ns':path.stat().st_mtime_ns,'stats':stats}))
         log.append(stats);print(f'[filter {i}/{len(paths)}] {rel}: {counts["all_between_rows"]:,} total, {counts["retained_symptom_candidates"]:,} symptom-candidate',flush=True)
-    pd.DataFrame(log).fillna(0).to_csv(out/'v8_per_file_pair_coverage.csv',index=False)
-    stats={'version':VERSION,'pair_files':len(log),'physical_files':len({r['file'] for r in log}),'total_v7_pair_rows':sum(r.get('all_between_rows',0) for r in log),'between_pair_rows':sum(r.get('all_between_rows',0) for r in log if r['analysis_file_type']=='between'),'within_diary_pair_rows':sum(r.get('all_between_rows',0) for r in log if r['analysis_file_type']=='within_daily'),'symptom_candidate_pair_rows':sum(r.get('retained_symptom_candidates',0) for r in log),'direct_direct_pair_rows':sum(r.get('direct_direct',0) for r in log),'broad_unverified_pair_rows':sum(r.get('broad_symptom_candidates',0) for r in log),'suspected_scoring_problem_pair_rows':sum(r.get('scoring_warning_pairs',0) for r in log),'potential_same_measurement_pair_rows':sum(r.get('same_question_signature_pairs',0) for r in log)}
-    (out/'v8_filter_summary.json').write_text(json.dumps(stats,indent=2))
+    pd.DataFrame(log).fillna(0).to_csv(out/'qc_per_file_pair_coverage.csv',index=False)
+    stats={'pair_files':len(log),'physical_files':len({r['file'] for r in log}),'total_discovery_pair_rows':sum(r.get('all_between_rows',0) for r in log),'between_pair_rows':sum(r.get('all_between_rows',0) for r in log if r['analysis_file_type']=='between'),'within_diary_pair_rows':sum(r.get('all_between_rows',0) for r in log if r['analysis_file_type']=='within_daily'),'symptom_candidate_pair_rows':sum(r.get('retained_symptom_candidates',0) for r in log),'direct_direct_pair_rows':sum(r.get('direct_direct',0) for r in log),'broad_unverified_pair_rows':sum(r.get('broad_symptom_candidates',0) for r in log),'suspected_scoring_problem_pair_rows':sum(r.get('scoring_warning_pairs',0) for r in log),'potential_same_measurement_pair_rows':sum(r.get('same_question_signature_pairs',0) for r in log)}
+    (out/'qc_filter_summary.json').write_text(json.dumps(stats,indent=2))
     print('[filter]',json.dumps(stats,indent=2),flush=True)
 
 def cohort_name(z):
@@ -318,7 +317,7 @@ def to_db(discovery_dir,out,chunk):
     cov=pd.read_csv(discovery_dir/'file_coverage.csv',dtype=str,keep_default_na=False)
     expected=len(file_paths(discovery_dir,cov))
     if len(paths)!=expected:raise RuntimeError(f'Incomplete filtered coverage: {len(paths)}/{expected} pair files')
-    db=out/'v8_replication_work.sqlite';db.unlink(missing_ok=True)
+    db=out/'qc_replication_work.sqlite';db.unlink(missing_ok=True)
     con=sqlite3.connect(db)
     con.execute('PRAGMA journal_mode=OFF');con.execute('PRAGMA synchronous=OFF');con.execute('PRAGMA temp_store=FILE')
     con.execute('CREATE TABLE matches (strict_key TEXT, concept_key TEXT, cohort TEXT, instrument TEXT, analysis TEXT, file TEXT, r REAL, n INTEGER, q REAL, warning INTEGER, tier TEXT, approved INTEGER)')
@@ -327,21 +326,21 @@ def to_db(discovery_dir,out,chunk):
         for df in pd.read_csv(path,chunksize=chunk,low_memory=False):
             if df.empty:continue
             count['candidate_rows']+=len(df)
-            aa=df.v8_strict_item_key_a.fillna('').astype(str)
-            bb=df.v8_strict_item_key_b.fillna('').astype(str)
-            ca=df.v8_loose_key_a.fillna('').astype(str)
-            cb=df.v8_loose_key_b.fillna('').astype(str)
+            aa=df.qc_strict_item_key_a.fillna('').astype(str)
+            bb=df.qc_strict_item_key_b.fillna('').astype(str)
+            ca=df.qc_loose_key_a.fillna('').astype(str)
+            cb=df.qc_loose_key_b.fillna('').astype(str)
             strict=np.where((aa!='')&(bb!='')&(aa!=bb),encode_pair(aa,bb),'')
             loose=np.where((ca!='')&(cb!='')&(ca!=cb),encode_pair(ca,cb),'')
             usable=(strict!='')|(loose!='')
             if not usable.any():continue
             d=df.loc[usable].copy();d['strict']=strict[usable];d['loose']=loose[usable]
             d['cohort']=d.cohort_group.astype(str);d['ins']=d.instrument.astype(str);d['ana']=d.analysis.astype(str)
-            d['warning']=correct_bool(d.v8_scoring_warning).astype(int)
-            d['approved']=(correct_bool(d.v8_approved_a)&correct_bool(d.v8_approved_b)).astype(int)
+            d['warning']=correct_bool(d.qc_scoring_warning).astype(int)
+            d['approved']=(correct_bool(d.qc_approved_a)&correct_bool(d.qc_approved_b)).astype(int)
             d['r']=pd.to_numeric(d.r,errors='coerce');d['n']=pd.to_numeric(d.n_observations,errors='coerce');d['q']=pd.to_numeric(d.q_fdr_within_file,errors='coerce')
             d=d[d.r.notna()&d.n.notna()]
-            con.executemany('INSERT INTO matches VALUES (?,?,?,?,?,?,?,?,?,?,?,?)', ((str(x.strict),str(x.loose),str(x.cohort),str(x.ins),str(x.ana),str(x.file),float(x.r),int(x.n),float(x.q) if pd.notna(x.q) else None,int(x.warning),str(x.v8_pair_tier),int(x.approved)) for x in d[['strict','loose','cohort','ins','ana','file','r','n','q','warning','v8_pair_tier','approved']].itertuples(index=False,name='Pair')))
+            con.executemany('INSERT INTO matches VALUES (?,?,?,?,?,?,?,?,?,?,?,?)', ((str(x.strict),str(x.loose),str(x.cohort),str(x.ins),str(x.ana),str(x.file),float(x.r),int(x.n),float(x.q) if pd.notna(x.q) else None,int(x.warning),str(x.qc_pair_tier),int(x.approved)) for x in d[['strict','loose','cohort','ins','ana','file','r','n','q','warning','qc_pair_tier','approved']].itertuples(index=False,name='Pair')))
             count['matched_rows_in_db']+=len(d)
         con.commit()
         print(f'[replicate ingest {i}/{len(paths)}] {path.name}',flush=True)
@@ -351,10 +350,10 @@ def to_db(discovery_dir,out,chunk):
     return con,db,count
 
 def strict_replicate(con,out):
-    lookup=pd.read_csv(out/'feature_review_v8.csv',dtype=str,keep_default_na=False,
-                       usecols=['v8_strict_item_key','label','v8_recall','v8_measure_kind'])
-    lookup=lookup[lookup.v8_strict_item_key.ne('')].drop_duplicates('v8_strict_item_key').set_index('v8_strict_item_key').to_dict('index')
-    outpath=out/'v8_strict_question_cross_cohort_candidates.csv.gz'
+    lookup=pd.read_csv(out/'feature_review.csv',dtype=str,keep_default_na=False,
+                       usecols=['qc_strict_item_key','label','qc_recall','qc_measure_kind'])
+    lookup=lookup[lookup.qc_strict_item_key.ne('')].drop_duplicates('qc_strict_item_key').set_index('qc_strict_item_key').to_dict('index')
+    outpath=out/'qc_strict_question_cross_cohort_candidates.csv.gz'
     sql='''SELECT strict_key, instrument, analysis, cohort, COUNT(*) n_rows, COUNT(DISTINCT file) n_files,
             AVG(r) mean_r, MIN(r) min_r, MAX(r) max_r, SUM(CASE WHEN q<0.05 THEN 1 ELSE 0 END) n_q05,
             MAX(warning) any_scoring_warning, MIN(approved) all_approved, MIN(n) min_sample_n
@@ -372,8 +371,8 @@ def strict_replicate(con,out):
         ea,eb=lookup.get(ka,{}),lookup.get(kb,{})
         r_out={'pair_signature':group[0][0],
             'question_a':ea.get('label',''),'question_b':eb.get('label',''),
-            'recall_a':ea.get('v8_recall',''),'recall_b':eb.get('v8_recall',''),
-            'scale_a':ea.get('v8_measure_kind',''),'scale_b':eb.get('v8_measure_kind',''),
+            'recall_a':ea.get('qc_recall',''),'recall_b':eb.get('qc_recall',''),
+            'scale_a':ea.get('qc_measure_kind',''),'scale_b':eb.get('qc_measure_kind',''),
             'instrument':group[0][1],'analysis':group[0][2],
             'cohorts':';'.join(sorted(cohorts)),'n_cohorts':len(cohorts),
             'independent_original_refresher':'MIDUS_ORIGINAL' in cohorts and 'MIDUS_REF' in cohorts,
@@ -400,11 +399,11 @@ def strict_replicate(con,out):
     return nout
 
 def loose_harmonization(con,out):
-    look=pd.read_csv(out/'feature_review_v8.csv',dtype=str,keep_default_na=False,usecols=['v8_loose_key','v8_loose_concept'])
-    look=look[look.v8_loose_key.ne('')].drop_duplicates('v8_loose_key').set_index('v8_loose_key').v8_loose_concept.to_dict()
+    look=pd.read_csv(out/'feature_review.csv',dtype=str,keep_default_na=False,usecols=['qc_loose_key','qc_loose_concept'])
+    look=look[look.qc_loose_key.ne('')].drop_duplicates('qc_loose_key').set_index('qc_loose_key').qc_loose_concept.to_dict()
     # Broad concept pairs often refer to *different questions*. Keep instrument
     # family separate; report ambiguity and do NOT call these replicated pairs.
-    path=out/'v8_loose_concept_harmonization_REVIEW.csv.gz'
+    path=out/'qc_loose_concept_harmonization_REVIEW.csv.gz'
     sql='''SELECT concept_key,instrument,analysis,cohort,COUNT(*) n_rows,COUNT(DISTINCT strict_key) n_item_signatures,
             COUNT(DISTINCT file) n_files,AVG(r) mean_r,MIN(r) min_r,MAX(r) max_r,MAX(warning) scoring_warning
             FROM matches WHERE concept_key<>'' GROUP BY concept_key,instrument,analysis,cohort ORDER BY concept_key,instrument,analysis,cohort'''
@@ -442,10 +441,10 @@ def replicate(discovery_dir,out,chunk,keep_db):
     try:
         strict=strict_replicate(con,out)
         loose=loose_harmonization(con,out)
-        total={'version':VERSION,'rows_imported_for_matching':c['matched_rows_in_db'],
+        total={'rows_imported_for_matching':c['matched_rows_in_db'],
                'strict_question_cross_cohort_candidate_pairs':strict,
                'loose_concept_cross_cohort_review_pairs':loose}
-        (out/'v8_replication_summary.json').write_text(json.dumps(total,indent=2))
+        (out/'qc_replication_summary.json').write_text(json.dumps(total,indent=2))
         print('[replicate]',json.dumps(total,indent=2),flush=True)
     finally:
         con.close()
@@ -454,7 +453,7 @@ def replicate(discovery_dir,out,chunk,keep_db):
 def cli():
     p=argparse.ArgumentParser(description='Measurement quality control and candidate pair filtering: does not truncate to top-k or read respondent rows.')
     p.add_argument("--extra-reports", action="store_true", help="Write additional review tables.")
-    p.add_argument('--discovery-dir','--v7',dest='discovery_dir',type=Path,default=Path('results/association_discovery'))
+    p.add_argument('--discovery-dir',dest='discovery_dir',type=Path,default=Path('results/association_discovery'))
     p.add_argument('--out',type=Path,default=Path('results/measurement_quality_control'))
     p.add_argument('--stage',choices=['audit','filter','replicate','all'],default='all')
     p.add_argument('--chunk',type=int,default=50_000)
@@ -462,7 +461,7 @@ def cli():
     p.add_argument('--keep-db',action='store_true')
     args=p.parse_args()
     if args.chunk<100: p.error('chunk must be >=100')
-    if not args.discovery_dir.is_dir():p.error('v7 folder not found: '+str(args.discovery_dir))
+    if not args.discovery_dir.is_dir():p.error('discovery folder not found: '+str(args.discovery_dir))
     args.out.mkdir(parents=True,exist_ok=True)
     if args.stage in ('audit','all'):metadata_table(args.discovery_dir, args.out, args.extra_reports)
     if args.stage in ('filter','all'):pair_filter(args.discovery_dir,args.out,args.chunk,resume=args.resume)
