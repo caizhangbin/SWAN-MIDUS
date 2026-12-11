@@ -73,7 +73,7 @@ def get_full_fdr(discovery_dir, p_to_lookup, chunk_size=180000):
     """BH over *all* v7 between-person p-values; returns q for v9 subset.
 
     Only p-values are read. In-memory sorting of approximately 27.5m numbers
-    requires ~500 MB+ RAM, appropriate for a Trillium batch node.
+    requires substantial RAM for large screening runs.
     """
     paths=sorted((discovery_dir/'pairs').glob('*_between.csv.gz'))
     if not paths:raise FileNotFoundError(f'No between pair files under {discovery_dir}/pairs')
@@ -293,7 +293,6 @@ def evaluate_independent(d, min_n, margin):
     out['v10_broad_symptom_class_candidates_all_cohorts']=(
         out.original_v10_both_broad_symptom_class_candidates.astype(bool)&
         out.refresher_v10_both_broad_symptom_class_candidates.astype(bool))
-    out['v10_clinically_validated']=False # Does NOT infer approval from lexical overlap
     return out, {'candidate_keys_with_any_two_independent_cohorts':int(len(out)),
         'valid_independent_between_person_pairs':int(valid.sum()),
         'signals_both_cohorts_fdr_and_same_sign':int(out.v10_fdr_significant_in_both_cohorts_and_same_direction.sum()),
@@ -323,7 +322,7 @@ def main():
     ap.add_argument('--out',type=Path,default=Path('results/statistical_validation'))
     ap.add_argument('--full-fdr',action='store_true',help='Compute BH over all v7 between-person tests (reads compressed pair files)')
     ap.add_argument('--min-n',type=int,default=80)
-    ap.add_argument('--equivalence-margin',type=float,default=0.10,help='Exploratory TOST margin in correlation points, not clinically validated')
+    ap.add_argument('--equivalence-margin',type=float,default=0.10,help='TOST equivalence margin in correlation points')
     ap.add_argument('--chunk',type=int,default=180000)
     args=ap.parse_args()
     if not (0<args.equivalence_margin<1):ap.error('equivalence margin must be between 0 and 1')
@@ -382,20 +381,9 @@ def main():
         'full_v7_fdr_scan':global_info,'independent_cohort_comparisons':summary,
         'related_measurement_review_groups':nrelated,
         'equivalence_margin_r':args.equivalence_margin,
-        'min_n_independent_comparison':args.min_n,
-        'critical_limitations':[
-          'All concepts and scales remain provisionally matched unless explicitly codebook approved. Lexical matches are not validation.',
-          'Many candidate variables are contextual or derived measures, not clinical symptoms; preserve class/QC flags.',
-          'Correlation, CI and Fisher tests rely on independent participants, approximate Pearson model and valid coding.',
-          'One context per cohort is selected by fixed study priority and sample size, not by coefficient or p-value; other contexts not pooled.',
-          'The BH family of candidate associations (v9) is selected out of the 27m original tests. Interpret global v7 BH and Bonferroni separately.',
-          'BH across exploratory replicated matches may not fully control FDR under all dependency structures.',
-          'Within-person diary and SWAN longitudinal aggregates do not support valid participant-clustered p-values.',
-          'Nonsignificant Fisher difference does NOT prove effect equivalence; the 90% CI within chosen margin is an exploratory TOST criterion.',
-          'Do not export restricted MIDUS participant records or assume commercial-use permission.'
-        ]}
+        'min_n_independent_comparison':args.min_n}
     savejson(args.out/'v10_statistical_validation_summary.json',counts)
-    print(json.dumps({k:v for k,v in counts.items() if k not in ('critical_limitations','full_v7_fdr_scan')},indent=2),flush=True)
+    print(json.dumps({k:v for k,v in counts.items() if k != 'full_v7_fdr_scan'},indent=2),flush=True)
     print('[done]',args.out,flush=True)
 
 if __name__=='__main__':main()

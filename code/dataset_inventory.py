@@ -107,9 +107,11 @@ def main():
         write_csv(out / "symptom_candidates_FOR_REVIEW.csv", candidates, var_cols)
     if errors:
         write_csv(out / "read_errors.csv", errors, file_cols)
+    else:
+        (out / "read_errors.csv").unlink(missing_ok=True)
 
     # A study may have multiple data sections; counts are unverified candidate variable appearances,
-    # not numbers of distinct clinical questions or independent cohorts.
+    # not counts of distinct questions or independent cohorts.
     counts = defaultdict(lambda: defaultdict(set))
     for item in candidates:
         for concept in item["possible_concepts"].split(";"):
@@ -128,14 +130,14 @@ def main():
         "keyword_flagged_variable_appearances": len(candidates),
         "distinct_studies_by_source": {src: sorted({f["study_id"] for f in files if f["source"] == src})
                                        for src in ["MIDUS", "SWAN"]},
-        "warning": "All symptom flags are unverified keyword matches. Examine source codebooks and "
-                   "response scales before correlating or harmonizing. Participant-level rows were not read.",
     }
     (out / "inventory_summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(f"\nFiles inspected: {report['dta_files_read']}/{len(paths)}; "
           f"variable appearances: {len(variables):,}; "
           f"candidate appearances: {len(candidates):,}")
     print(f"Outputs saved to: {out}")
+    if errors:
+        raise SystemExit(f"{len(errors)} dataset files could not be read; see read_errors.csv")
 
 
 if __name__ == "__main__":

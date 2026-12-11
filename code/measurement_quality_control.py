@@ -116,8 +116,13 @@ def load_audits(discovery_dir):
     # v7 can create identical feature names for distinct signed nominal levels
     # (e.g. -1.0 and +1.0). Never silently assign either meaning to the pair.
     feat['v8_feature_collision']=feat.duplicated(['file','feature'],keep=False)
-    if int(sm.get('errors',-1))!=0 or int(sm.get('analyzed',-1))!=34 or len(cov)!=34:
-        raise ValueError('Expected successfully completed 34-file v7 run; screen_summary or coverage is incomplete')
+    expected = set(inv.file)
+    analyzed = int(cov.reason.eq('analyzed').sum())
+    if (int(sm.get('errors',-1)) != 0 or not analyzed
+            or int(sm.get('analyzed',-1)) != analyzed
+            or int(sm.get('files_in_inventory',-1)) != len(expected)
+            or len(cov) != len(expected) or set(cov.file) != expected):
+        raise ValueError('Discovery summary and file coverage are incomplete or inconsistent')
     return inv,score,feat,cov,sm
 
 def metadata_table(discovery_dir, out, extra_reports=False):
@@ -198,7 +203,7 @@ def metadata_table(discovery_dir, out, extra_reports=False):
     groups=strict_items.groupby('v8_strict_item_key').agg(n_features=('feature','size'),n_files=('file','nunique'),n_studies=('study_id','nunique'),n_sources=('source','nunique'),question_examples=('label',lambda a:' | '.join(list(dict.fromkeys(a.astype(str)))[:3])),kind=('v8_measure_kind','first'),recall=('v8_recall','first')).reset_index()
     if extra_reports:
         groups.to_csv(out/'strict_question_groups_v8.csv',index=False)
-    summary={'version':VERSION,'inventory_rows':int(len(inv)),'screened_features':int(len(qc)),'v8_class_counts':inv.v8_class.value_counts().to_dict(),'scoring_sentinel_field_warnings':int(inv.scoring_sentinel_warning.sum()),'scoring_review_rows':int(len(rep)),'strict_item_groups':int(len(groups)),'swan_longitudinal_stems_with_metadata':int(len(stem)), 'within_file_duplicate_question_rows':int(len(dg)), 'feature_name_collisions':int(feat.v8_feature_collision.sum()), 'v7_errors':sm['errors'], 'caution':'All classes and matches are metadata-derived and require original questionnaire verification. Missing-code recoding cannot be fixed from aggregates.'}
+    summary={'version':VERSION,'inventory_rows':int(len(inv)),'screened_features':int(len(qc)),'v8_class_counts':inv.v8_class.value_counts().to_dict(),'scoring_sentinel_field_warnings':int(inv.scoring_sentinel_warning.sum()),'scoring_review_rows':int(len(rep)),'strict_item_groups':int(len(groups)),'swan_longitudinal_stems_with_metadata':int(len(stem)), 'within_file_duplicate_question_rows':int(len(dg)), 'feature_name_collisions':int(feat.v8_feature_collision.sum()), 'v7_errors':sm['errors']}
     (out/'v8_audit_summary.json').write_text(json.dumps(summary,indent=2))
     print('[audit]',json.dumps(summary,indent=2),flush=True)
     return qc, cov
@@ -297,7 +302,7 @@ def pair_filter(discovery_dir,out,chunk, resume=False):
         checkpoint.write_text(json.dumps({'source_size':path.stat().st_size,'source_mtime_ns':path.stat().st_mtime_ns,'stats':stats}))
         log.append(stats);print(f'[filter {i}/{len(paths)}] {rel}: {counts["all_between_rows"]:,} total, {counts["retained_symptom_candidates"]:,} symptom-candidate',flush=True)
     pd.DataFrame(log).fillna(0).to_csv(out/'v8_per_file_pair_coverage.csv',index=False)
-    stats={'version':VERSION,'pair_files':len(log),'physical_files':len({r['file'] for r in log}),'total_v7_pair_rows':sum(r.get('all_between_rows',0) for r in log),'between_pair_rows':sum(r.get('all_between_rows',0) for r in log if r['analysis_file_type']=='between'),'within_diary_pair_rows':sum(r.get('all_between_rows',0) for r in log if r['analysis_file_type']=='within_daily'),'symptom_candidate_pair_rows':sum(r.get('retained_symptom_candidates',0) for r in log),'direct_direct_pair_rows':sum(r.get('direct_direct',0) for r in log),'broad_unverified_pair_rows':sum(r.get('broad_symptom_candidates',0) for r in log),'suspected_scoring_problem_pair_rows':sum(r.get('scoring_warning_pairs',0) for r in log),'potential_same_measurement_pair_rows':sum(r.get('same_question_signature_pairs',0) for r in log),'warning':'Filter is classification-only. Original v7 pair files are unchanged. Candidate files include all tested p-values, including nonsignificant and negative correlations.'}
+    stats={'version':VERSION,'pair_files':len(log),'physical_files':len({r['file'] for r in log}),'total_v7_pair_rows':sum(r.get('all_between_rows',0) for r in log),'between_pair_rows':sum(r.get('all_between_rows',0) for r in log if r['analysis_file_type']=='between'),'within_diary_pair_rows':sum(r.get('all_between_rows',0) for r in log if r['analysis_file_type']=='within_daily'),'symptom_candidate_pair_rows':sum(r.get('retained_symptom_candidates',0) for r in log),'direct_direct_pair_rows':sum(r.get('direct_direct',0) for r in log),'broad_unverified_pair_rows':sum(r.get('broad_symptom_candidates',0) for r in log),'suspected_scoring_problem_pair_rows':sum(r.get('scoring_warning_pairs',0) for r in log),'potential_same_measurement_pair_rows':sum(r.get('same_question_signature_pairs',0) for r in log)}
     (out/'v8_filter_summary.json').write_text(json.dumps(stats,indent=2))
     print('[filter]',json.dumps(stats,indent=2),flush=True)
 
@@ -439,8 +444,7 @@ def replicate(discovery_dir,out,chunk,keep_db):
         loose=loose_harmonization(con,out)
         total={'version':VERSION,'rows_imported_for_matching':c['matched_rows_in_db'],
                'strict_question_cross_cohort_candidate_pairs':strict,
-               'loose_concept_cross_cohort_review_pairs':loose,
-               'warning':'All matches metadata-only; study waves are not independent; comparisons are not clinical validation. Existing correlations NOT rescored.'}
+               'loose_concept_cross_cohort_review_pairs':loose}
         (out/'v8_replication_summary.json').write_text(json.dumps(total,indent=2))
         print('[replicate]',json.dumps(total,indent=2),flush=True)
     finally:

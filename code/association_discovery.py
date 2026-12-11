@@ -128,8 +128,7 @@ def prepare(args):
     if args.extra_reports:
         inv[inv.analysis_role=='putative_symptom'].to_csv(args.out/'all_putative_symptom_variables.csv',index=False)
     counts=inv.analysis_role.value_counts().to_dict()
-    summary={'total_inventory_variables':len(inv),'number_of_files':int(inv.file.nunique()),'roles':counts,'all_inventory_rows_classified':True,
-             'note':'No hard-coded shortlist. All nonadministrative measured variables are potentially screened; role is unverified metadata-based classification.'}
+    summary={'total_inventory_variables':len(inv),'number_of_files':int(inv.file.nunique()),'roles':counts,'all_inventory_rows_classified':True}
     (args.out/'prepare_summary.json').write_text(json.dumps(summary,indent=2))
     print('[prepare]',json.dumps(summary,indent=2))
 
@@ -233,7 +232,7 @@ def score_file(raw, selected, args):
             base=r['variable']; feat=f'{base}__cat_{slug(level)}' if level else base
             concept=r['discovery_concept']
             qkey=r['question_key']
-            # Key is metadata proposal, not a clinical harmonization approval.
+            # Build a candidate matching key from the metadata.
             # Exact question and scoring family are retained to avoid false cross matching.
             match=f'{r["concept_key"]}::{r["proposed_recall"]}::{kind}'
             if level: match += f'::level_{slug(level)}'
@@ -486,13 +485,7 @@ def screen(args):
     pd.DataFrame(errors,columns=['file','error','traceback']).to_csv(args.out/'screen_errors.csv',index=False)
     (args.out/'screen_summary.json').write_text(json.dumps(dict(files_in_inventory=int(tab.file.nunique()),analyzed=int(sum(x.get('reason')=='analyzed' for x in cover)),
         total_between_pairs=int(sum(x.get('n_pairs_between',0) for x in cover)),total_within_pairs=int(sum(x.get('n_pairs_within',0) for x in cover)),
-        errors=len(errors),files_with_a_coverage_record=len(cover),full_inventory_rows=len(tab),scope=args.scope,
-        limitations=['Every nonadministrative numeric field was evaluated for eligibility in all-measurable mode.',
-          'Pearson correlations calculated on coded numeric responses; not automatically validated clinical symptom scores.',
-          'Within-person diary correlations are descriptive (no independence-based p-values).',
-          'Study panel samples may overlap; physical file is not an independent cohort.',
-          'Within-file FDR covers all tested between-person pairs in that physical file.',
-          'All participant records remain local; only aggregates written.']),indent=2))
+        errors=len(errors),files_with_a_coverage_record=len(cover),full_inventory_rows=len(tab),scope=args.scope),indent=2))
     if errors and not args.allow_partial:
         raise RuntimeError(f'Screening failed for {len(errors)} files; see screen_errors.csv in {args.out}. Cross-cohort comparison NOT run. To allow partial output use --allow-partial.')
 
@@ -620,8 +613,7 @@ def swan_longitudinal(args):
                 eligible_stems_with_enough_transitions=int(len(elig)),
                 total_person_visit_rows=int(len(combined)),
                 total_consecutive_transitions=int(transitions.sum()),
-                pairwise_change_correlations=int(total),
-                caution='Repeated changes for one person are dependent: descriptive r only, no naive p-values. Equal visit numbers do not imply equal calendar intervals. Stem and code compatibility remain unverified.')
+                pairwise_change_correlations=int(total))
     (args.out/'swan_longitudinal_summary.json').write_text(json.dumps(summary,indent=2))
     print('[SWAN longitudinal]',json.dumps(summary,indent=2))
 
@@ -710,8 +702,7 @@ def compare(args):
     rows.to_csv(args.out/'all_contexts_cohort_summaries.csv',index=False)
     summary={'all_pair_rows_considered':added,'cross_cohort_candidate_pairs':len(out),
              'putative_symptom_candidate_pairs':int((out.get('role_pair',pd.Series(dtype=str))=='putative_symptom_pair').sum()),
-             'independent_original_vs_refresher_candidates':int(out.get('original_vs_refresher_independent',pd.Series(dtype=bool)).fillna(False).sum()),
-             'warning':'Shared concept names are UNVERIFIED candidate harmonizations, not scientific replication; cohort-level means across repeated panels are descriptive; recall and eligibility must be checked.'}
+             'independent_original_vs_refresher_candidates':int(out.get('original_vs_refresher_independent',pd.Series(dtype=bool)).fillna(False).sum())}
     (args.out/'compare_summary.json').write_text(json.dumps(summary,indent=2))
     print('[compare]',json.dumps(summary,indent=2))
     if not args.keep_db:db.unlink(missing_ok=True)

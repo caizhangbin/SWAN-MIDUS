@@ -19,8 +19,8 @@ def load(filename):
 class StatsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.v10 = load('swan_midus_v10_statistical_validation.py')
-        cls.v9 = load('swan_midus_v9_full_coverage.py')
+        cls.v10 = load('statistical_validation.py')
+        cls.v9 = load('cross_cohort_harmonization.py')
 
     def test_bh_q_values(self):
         got = self.v10.bh([.01,.04,.03,np.nan])

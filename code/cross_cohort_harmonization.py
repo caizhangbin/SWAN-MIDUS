@@ -141,12 +141,11 @@ def prepare(args):
     hp=args.out/'harmonization_review_ALL_FEATURES.csv'
     if not hp.exists():h.to_csv(hp,index=False)
     # Make a scalable, provisional cross-source candidate-link report, based on
-    # ALL symptom-candidate concept labels. It is not a clinical ontology.
+    # all symptom-candidate concept labels.
     suggest_cross_source(f,args.out/'cross_source_question_SUGGESTIONS.csv.gz',args.suggestion_min_similarity)
     summ={'version':VERSION,'inventory_rows_reviewable':len(a),'screened_features_reviewable':len(f),
           'automatic_class_counts':a.v8_class.value_counts().to_dict(),
-          'reviewed_overrides_applied':0,
-          'warning':'No codebook confirmation was inferred from automatic labels. Review templates are not overwritten.'}
+          'reviewed_overrides_applied':0}
     write_json(args.out/'v9_prepare_summary.json',summ)
     print('[prepare]',json.dumps(summ,indent=2),flush=True)
 
@@ -386,8 +385,7 @@ def harmonize(args):
               'same_or_unmapped_concept_pairs_kept_in_qc_not_compared':int(counts['self_or_unmapped_concept']),
               'scale_recall_aligned_cross_cohort_candidate_groups':strict,
               'related_measurement_cross_cohort_review_groups':related,
-              'features_with_manual_mapping_approvals':approved,
-              'warning':'No clinical or codebook validation is inferred from lexicon matches; scoring changes require reanalysis, and repeated-wave cohort effects are descriptive.'}
+              'features_with_manual_mapping_approvals':approved}
         write_json(args.out/'v9_harmonization_summary.json',summ)
         print('[harmonize]',json.dumps(summ,indent=2),flush=True)
     finally:
@@ -589,10 +587,7 @@ def rescore(args):
           'total_between_pairs':sum(int(float(r['n_pairs_between'])) for r in cov_records if r['reason']=='analyzed'),
           'total_within_pairs':sum(int(float(r['n_pairs_within'])) for r in cov_records if r['reason']=='analyzed'),
           'errors':0,'files_with_a_coverage_record':len(cov_records),'full_inventory_rows':len(tab),
-          'scope':'all-measurable',
-          'limitations':['Original unchanged files linked to original v7.2 results. Corrected physical files fully rescreened.',
-                         'Corrected coefficients are codebook-review dependent. Between-person BH recomputed for each corrected physical file.',
-                         'Diary within-person correlations descriptive and retain no iid p-values.']}
+          'scope':'all-measurable'}
     write_json(build/'screen_summary.json',summ)
     # Original SWAN longitudinal data are unaffected if no SWAN file is corrected.
     original_swan=args.discovery_dir/'pairs/SWAN_all_consecutive_visit_changes.csv.gz'
@@ -609,8 +604,7 @@ def rescore(args):
             orig=args.discovery_dir/fname
             if orig.exists():(build/fname).symlink_to(orig.resolve())
     write_json(build/'v9_correction_provenance.json',{'n_corrected_files':len(changed),'n_approved_variables':len(approved),'n_collision_files':len(collision_files),
-         'corrected_files':summaries,'engine':str(args.discovery_script),'negative_category_feature_name_fix':True,
-         'warning':'Original v7 and v8 outputs unchanged; rerun v8 audit+filter+replicate against this corrected overlay. Matching only aligns candidate concepts, scale families and recall windows, not questionnaire equivalence.'})
+         'corrected_files':summaries,'engine':str(args.discovery_script),'negative_category_feature_name_fix':True})
     build.rename(out)
     write_json(args.out/'v9_rescoring_status.json',{'status':'COMPLETE','n_corrected_files':len(changed),
         'n_corrected_variables':len(approved),'collision_files_recomputed':len(collision_files),'corrected_v7_overlay':str(out),'next_action':'rerun measurement_quality_control.py --stage all --discovery-dir corrected_v7 using a new QC output directory'})
